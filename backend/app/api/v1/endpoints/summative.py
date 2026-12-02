@@ -7,6 +7,12 @@ POST /{id}/violation each time the student leaves fullscreen / the tab ->
 POST /{id}/submit (graded here). The correct answers never leave the server
 until the attempt is finished.
 
+Turon school students only. Per school quarter there are three tests —
+summative 1, summative 2 and a final — each open in a fixed 7-day window from
+services/summative_calendar.py, ONE attempt each (a teacher can reopen one
+test for one student once). A closed window with no attempt counts 0, worked
+out on read (no rows are created for it).
+
 Question sources, all limited to lessons the student has COMPLETED:
   1. LessonQuestion bank (quiz kind) — the main source, in the student's language
   2. LessonVocabulary — "which term matches this definition?"
@@ -15,11 +21,12 @@ Question sources, all limited to lessons the student has COMPLETED:
 import random
 import re
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rate_limit import rate_limit
@@ -28,23 +35,20 @@ from app.models.group import Group, student_groups
 from app.models.lesson import Lesson, LessonCompletion, LessonVocabulary
 from app.models.lesson_question import LessonQuestion
 from app.models.quiz import Question, Quiz
-from app.models.summative import SummativeAttempt, SummativeSet
+from app.models.summative import SummativeAttempt, SummativeReopen, SummativeSet
 from app.models.user import Student
-from app.services.ranking_service import RankingService
+from app.services import summative_calendar as cal
 from app.utils.datetime_utils import utcnow
 
 router = APIRouter()
 
-TEST_QUESTIONS = 30         # every test has 30 questions (fewer only if the student has fewer to draw from)
-# SMALL_TEST, BIG_TEST = 25, 50   (disabled: fixed 30 now)
-# BIG_TEST_MIN_LESSONS = 20
-RETAKE_PENALTY_PCT = 30     # every attempt after the first costs this % of the student's points
+# Questions / minutes per test live in summative_calendar.SIZES (30/30, final 40/45).
+# (Old: one free test any time, 30 questions, retakes cost 30% of the points.)
 MAX_HINTS = 3               # 💡 per test
 MIN_QUESTIONS = 10          # below this a "summative" isn't meaningful
-TEST_SECONDS = 30 * 60      # fixed 30 minutes
+REOPEN_DAYS = 7             # a teacher's reopen can be used for this long
 GRACE_SECONDS = 20          # network slack on the deadline
 MAX_VIOLATIONS = 3          # leaving fullscreen/the tab this often ends the test
-QUARTER_DAYS = 92
 VOCAB_MAX_SHARE = 0.3
 
 _CYR = re.compile(r"[А-Яа-яЁё]")
@@ -90,13 +94,7 @@ def _norm(text: str) -> str:
 #     return list((await db.execute(stmt)).scalars().all())
 #
 #
-async def _completed_lessons(db: AsyncSession, student_id: int) -> List[int]:
-    """Lessons finished in the current quarter (the last ~3 months)."""
-    stmt = select(LessonCompletion.lesson_id).where(
-        LessonCompletion.student_id == student_id,
-        LessonCompletion.completed_at >= utcnow() - timedelta(days=QUARTER_DAYS),
-    )
-    return list((await db.execute(stmt)).scalars().all())
+# (the Turon calendar version of _completed_lessons is further down)
 
 
 
@@ -188,11 +186,6 @@ def _pick_balanced(pool: List[dict], count: int) -> List[dict]:
     return picked
 
 
-def _plan_count(lessons: int, questions: int) -> int:
-    # Always TEST_QUESTIONS (30) — fewer only if the student's pool is smaller.
-    # (Old rule, 25 or 50 by finished lessons: want = BIG_TEST if lessons >= BIG_TEST_MIN_LESSONS else SMALL_TEST)
-    return min(TEST_QUESTIONS, questions)
-
 def _place_answers(questions: List[dict]) -> List[dict]:
     """Shuffle every question's options and spread the correct answer evenly
     across A/B/C/D, so it never clusters on one letter (e.g. always "B").
@@ -222,8 +215,13 @@ def _public_questions(att: SummativeAttempt) -> List[dict]:
     return [{"text": q["text"], "options": q["options"]} for q in att.questions]
 
 
+def _aware(dt: Optional[datetime]) -> Optional[datetime]:
+    """SQLite hands back naive datetimes; everything here is UTC."""
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 def _deadline(att: SummativeAttempt):
-    return att.started_at + timedelta(seconds=att.time_limit_seconds)
+    return _aware(att.started_at) + timedelta(seconds=att.time_limit_seconds)
 
 
 def _grade(att: SummativeAttempt, answers: Optional[List[Optional[int]]], reason: str) -> None:
@@ -244,7 +242,7 @@ def _summary(att: SummativeAttempt) -> dict:
         "id": att.id, "status": att.status, "finish_reason": att.finish_reason, "total": att.total,
         "correct": att.correct, "score": att.score, "violations": att.violations,
         "started_at": att.started_at, "finished_at": att.finished_at, "scope": att.scope,
-        "time_limit_seconds": att.time_limit_seconds,
+        "time_limit_seconds": att.time_limit_seconds, "quarter_key": att.quarter_key, "kind": att.kind,
     }
 
 
@@ -299,17 +297,90 @@ async def _expire_if_late(db: AsyncSession, att: SummativeAttempt) -> None:
 #     return tset.question_count or len(tset.question_ids or []) or 25
 #
 #
-async def _attempt_count(db: AsyncSession, student_id: int) -> int:
-    return (await db.execute(
-        select(func.count(SummativeAttempt.id)).where(SummativeAttempt.student_id == student_id)
-    )).scalar() or 0
+# ── Turon calendar: who may take which test when ────────────────────────────
+
+def _is_turon(student: Student) -> bool:
+    return student.turon_id is not None and not student.is_demo
 
 
-def _penalty_for(student: Student, previous_attempts: int) -> int:
-    """30% of the points the student has now, from the second attempt on."""
-    if previous_attempts <= 0:
-        return 0
-    return int((student.total_points or 0) * RETAKE_PENALTY_PCT / 100)
+async def get_turon_student(student: Student = Depends(get_current_student)) -> Student:
+    """Summatives are for Turon school students only (not Gennis, not demo)."""
+    if not _is_turon(student):
+        raise HTTPException(status_code=403, detail="Summativ testlar faqat Turon maktabi o'quvchilari uchun")
+    return student
+
+
+def _quarter_or_404(quarter_key: Optional[str], now: datetime) -> dict:
+    q = cal.quarter_by_key(quarter_key) if quarter_key else cal.current_quarter(now)
+    if q is None:
+        raise HTTPException(status_code=404, detail="Chorak topilmadi")
+    return q
+
+
+def _quarter_info(q: dict) -> dict:
+    return {"key": q["key"], "number": q["number"], "start": q["start"].isoformat(), "end": q["end"].isoformat()}
+
+
+async def _slots(db: AsyncSession, student_ids: List[int], quarter_keys: Optional[List[str]] = None):
+    """({(student_id, quarter_key, kind): [attempts oldest first]},
+         {(student_id, quarter_key, kind): newest unused reopen})"""
+    attempts, reopens = {}, {}
+    if not student_ids:
+        return attempts, reopens
+    a_stmt = select(SummativeAttempt).where(
+        SummativeAttempt.student_id.in_(student_ids), SummativeAttempt.quarter_key.is_not(None))
+    r_stmt = select(SummativeReopen).where(
+        SummativeReopen.student_id.in_(student_ids), SummativeReopen.used_at.is_(None))
+    if quarter_keys:
+        a_stmt = a_stmt.where(SummativeAttempt.quarter_key.in_(quarter_keys))
+        r_stmt = r_stmt.where(SummativeReopen.quarter_key.in_(quarter_keys))
+    for a in (await db.execute(a_stmt.order_by(SummativeAttempt.id))).scalars().all():
+        await _expire_if_late(db, a)
+        attempts.setdefault((a.student_id, a.quarter_key, a.kind), []).append(a)
+    for r in (await db.execute(r_stmt.order_by(SummativeReopen.id))).scalars().all():
+        reopens[(r.student_id, r.quarter_key, r.kind)] = r
+    return attempts, reopens
+
+
+def _slot_state(q: dict, kind: str, now: datetime, attempts: List[SummativeAttempt],
+                reopen: Optional[SummativeReopen]) -> dict:
+    """State of one test for one student:
+    in_progress > reopened > done > open > upcoming > missed (score 0) > none
+    ("none" = the window closed before the feature launched)."""
+    first, last = q["windows"][kind]
+    count, minutes = cal.size(kind)
+    latest = attempts[-1] if attempts else None
+    active = reopen if reopen is not None and _aware(reopen.expires_at) > now else None
+    out = {
+        "kind": kind, "start": first.isoformat(), "end": last.isoformat(), "questions": count, "minutes": minutes,
+        "state": "none", "score": None, "attempt_id": latest.id if latest else None,
+        "reopen_until": None, "can_start": False,
+    }
+    if latest is not None and latest.status == "finished":
+        out["score"] = latest.score
+    if latest is not None and latest.status == "in_progress":
+        out.update(state="in_progress", can_start=True)
+    elif active is not None:
+        out.update(state="reopened", can_start=True, reopen_until=_aware(active.expires_at).isoformat())
+    elif latest is not None:
+        out["state"] = "done"
+    elif cal.is_open(q, kind, now):
+        out.update(state="open", can_start=True)
+    elif not cal.is_closed(q, kind, now):
+        out["state"] = "upcoming"
+    elif cal.counts_as_missed(q, kind, now):
+        out.update(state="missed", score=0)
+    return out
+
+
+async def _completed_lessons(db: AsyncSession, student_id: int, since: datetime, until: datetime) -> List[int]:
+    """Lessons the student finished in [since, until)."""
+    stmt = select(LessonCompletion.lesson_id).where(
+        LessonCompletion.student_id == student_id,
+        LessonCompletion.completed_at >= since,
+        LessonCompletion.completed_at < until,
+    )
+    return list((await db.execute(stmt)).scalars().all())
 
 
 # ── endpoints ───────────────────────────────────────────────────────────────
@@ -320,59 +391,56 @@ async def available(
         db: AsyncSession = Depends(get_db),
         student: Student = Depends(get_current_student),
 ):
-# DISABLED — teacher-set branch of available()
-#     tset = await _active_set(db, student)
-#     if tset:
-#         att = await _set_attempt(db, tset.id, student.id)
-#         if att:
-#             await _expire_if_late(db, att)
-#         lessons = await _completed_lessons(db, student.id, tset)
-#         pool = await _build_pool(db, lessons, "ru" if lang == "ru" else "uz")
-#         planned = min(_set_count(tset), len(pool))
-#         return {
-#             "teacher_set": {
-#                 "id": tset.id, "title": tset.title, "count": planned, "minutes": tset.minutes,
-#                 "done": bool(att and att.status == "finished"),
-#                 "score": att.score if att and att.status == "finished" else None,
-#             },
-#             "lessons": len(lessons), "questions": len(pool), "planned": planned,
-#             "minutes": tset.minutes, "min_questions": 1,
-#             "in_progress": att.id if att and att.status == "in_progress" else None,
-#         }
-#
-    lessons = await _completed_lessons(db, student.id)
-    pool = await _build_pool(db, lessons, "ru" if lang == "ru" else "uz")
-    last = (await db.execute(
-        select(SummativeAttempt).where(SummativeAttempt.student_id == student.id)
+    """The current quarter's three tests and their state for this student."""
+    if not _is_turon(student):
+        return {"eligible": False, "tests": []}
+    now = utcnow()
+    q = cal.current_quarter(now)
+    attempts, reopens = await _slots(db, [student.id], [q["key"]])
+    tests = [
+        _slot_state(q, kind, now, attempts.get((student.id, q["key"], kind), []),
+                    reopens.get((student.id, q["key"], kind)))
+        for kind in cal.KINDS
+    ]
+    # how many questions the student could get right now, for the startable tests
+    for t in tests:
+        if t["can_start"] and t["state"] != "in_progress":
+            since, until = cal.pool_range(q, t["kind"], now)
+            pool = await _build_pool(db, await _completed_lessons(db, student.id, since, until),
+                                     "ru" if lang == "ru" else "uz")
+            t["available_questions"] = len(pool)
+            t["planned"] = min(t["questions"], len(pool))
+    open_att = (await db.execute(
+        select(SummativeAttempt).where(
+            SummativeAttempt.student_id == student.id, SummativeAttempt.status == "in_progress")
         .order_by(SummativeAttempt.id.desc()).limit(1)
     )).scalar_one_or_none()
-    if last:
-        await _expire_if_late(db, last)
-    prev = await _attempt_count(db, student.id)
-    resuming = bool(last and last.status == "in_progress")
+    if open_att is not None:
+        await _expire_if_late(db, open_att)
     return {
-        "lessons": len(lessons), "questions": len(pool), "planned": _plan_count(len(lessons), len(pool)),
-        "minutes": TEST_SECONDS // 60, "min_questions": MIN_QUESTIONS,
-        "in_progress": last.id if resuming else None,
-        # 2nd+ attempt: costs a share of the student's points (not charged when resuming)
-        "retake": prev > 0 and not resuming, "penalty_pct": RETAKE_PENALTY_PCT,
-        "penalty": _penalty_for(student, prev) if not resuming else 0,
-        "points": student.total_points or 0, "max_hints": MAX_HINTS,
+        "eligible": True, "quarter": _quarter_info(q), "tests": tests,
+        "in_progress": open_att.id if open_att is not None and open_att.status == "in_progress" else None,
+        "min_questions": MIN_QUESTIONS, "max_hints": MAX_HINTS,
     }
 
 
 class StartBody(BaseModel):
+    kind: Literal["summative_1", "summative_2", "final"]
     lang: str = "uz"
+    quarter_key: Optional[str] = None   # default: the current quarter
 
 
 @router.post("/start")
 async def start(
         body: StartBody,
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
         _rl: None = Depends(rate_limit(max_calls=6, window_seconds=60)),
 ):
     lang = "ru" if body.lang == "ru" else "uz"
+    now = utcnow()
+    q = _quarter_or_404(body.quarter_key, now)
+    kind = body.kind
 
     # Resume an unfinished attempt instead of letting a student re-roll
     # questions until they get an easy set.
@@ -384,54 +452,65 @@ async def start(
     if open_att:
         await _expire_if_late(db, open_att)
         if open_att.status == "in_progress":
-            return _start_payload(open_att)
+            if (open_att.quarter_key, open_att.kind) == (q["key"], kind):
+                return _start_payload(open_att)
+            raise HTTPException(status_code=409, detail="Avval boshlangan testni tugating")
 
-# DISABLED — teacher-set branch of start()
-#     tset = await _active_set(db, student)
-#     if tset:
-#         if await _set_attempt(db, tset.id, student.id):
-#             raise HTTPException(status_code=409, detail="Siz bu testni allaqachon topshirgansiz")
-#         lessons = await _completed_lessons(db, student.id, tset)
-#         pool = await _build_pool(db, lessons, lang)
-#         if not pool:
-#             raise HTTPException(
-#                 status_code=400,
-#                 detail="Test uchun savol topilmadi. Shu chorakda tugatgan darslaringiz yo'q.",
-#             )
-#         chosen = _place_answers(_pick_balanced(pool, min(_set_count(tset), len(pool))))
-#         att = SummativeAttempt(
-#             student_id=student.id, scope="teacher", lang=lang, total=len(chosen), questions=chosen,
-#             time_limit_seconds=tset.minutes * 60, set_id=tset.id,
-#         )
-#         db.add(att)
-#         await db.commit()
-#         await db.refresh(att)
-#         return _start_payload(att)
-#
-    lessons = await _completed_lessons(db, student.id)
+    attempts, reopens = await _slots(db, [student.id], [q["key"]])
+    done = attempts.get((student.id, q["key"], kind), [])
+    reopen = reopens.get((student.id, q["key"], kind))
+    if reopen is not None and _aware(reopen.expires_at) <= now:
+        reopen = None
+    use_reopen = None
+    if not done and cal.is_open(q, kind, now):
+        pass
+    elif reopen is not None:
+        use_reopen = reopen
+    elif done:
+        raise HTTPException(status_code=409, detail="Siz bu testni allaqachon topshirgansiz")
+    else:
+        first, last = q["windows"][kind]
+        raise HTTPException(
+            status_code=409,
+            detail=f"Bu test faqat {first:%d.%m.%Y} – {last:%d.%m.%Y} kunlari ochiq",
+        )
+
+    since, until = cal.pool_range(q, kind, now)
+    lessons = await _completed_lessons(db, student.id, since, until)
     pool = await _build_pool(db, lessons, lang)
     if len(pool) < MIN_QUESTIONS:
         raise HTTPException(
             status_code=400,
             detail=f"Test uchun savol yetarli emas ({len(pool)} ta). Avval ko'proq dars tugating.",
         )
-    chosen = _place_answers(_pick_balanced(pool, _plan_count(len(lessons), len(pool))))
-    penalty = _penalty_for(student, await _attempt_count(db, student.id))
+    count, minutes = cal.size(kind)
+    chosen = _place_answers(_pick_balanced(pool, min(count, len(pool))))
+    attempt_no = len(done) + 1
     att = SummativeAttempt(
         student_id=student.id, scope="quarter", lang=lang, total=len(chosen), questions=chosen,
-        time_limit_seconds=TEST_SECONDS,
+        time_limit_seconds=minutes * 60, started_at=now,
+        quarter_key=q["key"], kind=kind, attempt_no=attempt_no,
     )
     db.add(att)
-    await db.commit()
+    if use_reopen is not None:
+        use_reopen.used_at = now
+    try:
+        await db.commit()
+    except IntegrityError:
+        # double-click: the other request created this slot first
+        await db.rollback()
+        att = (await db.execute(select(SummativeAttempt).where(
+            SummativeAttempt.student_id == student.id, SummativeAttempt.quarter_key == q["key"],
+            SummativeAttempt.kind == kind, SummativeAttempt.attempt_no == attempt_no,
+        ))).scalar_one_or_none()
+        if att is None or att.status != "in_progress":
+            raise HTTPException(status_code=409, detail="Siz bu testni allaqachon topshirgansiz")
+        return _start_payload(att)
     await db.refresh(att)
-    if penalty > 0:
-        # Retake: the points are taken once, at the moment the new test is created
-        # (resuming it later doesn't charge again).
-        await RankingService(db).revoke_earned_points(student.id, penalty)
-    return _start_payload(att, penalty)
+    return _start_payload(att)
 
 
-def _start_payload(att: SummativeAttempt, penalty: int = 0) -> dict:
+def _start_payload(att: SummativeAttempt) -> dict:
     remaining = max(0, int((_deadline(att) - utcnow()).total_seconds()))
     hinted = [i for i, q in enumerate(att.questions) if q.get("hint")]
     return {
@@ -439,29 +518,131 @@ def _start_payload(att: SummativeAttempt, penalty: int = 0) -> dict:
         "violations": att.violations, "max_violations": MAX_VIOLATIONS,
         "questions": _public_questions(att),
         "answers": att.answers, "hinted": hinted, "hints_left": MAX_HINTS - len(hinted),
-        "penalty": penalty,
+        "kind": att.kind, "quarter_key": att.quarter_key,
     }
 
 
 @router.get("/history")
 async def history(
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
 ):
+    """Finished attempts plus every closed window with no attempt ("missed", 0 ball)."""
+    now = utcnow()
     rows = (await db.execute(
         select(SummativeAttempt).where(SummativeAttempt.student_id == student.id)
         .order_by(SummativeAttempt.id.desc()).limit(20)
     )).scalars().all()
     for r in rows:
         await _expire_if_late(db, r)
-    return [_summary(r) for r in rows]
+    out = [_summary(r) for r in rows]
+    attempts, reopens = await _slots(db, [student.id])
+    for q in cal.SUMMATIVE_CALENDAR:
+        for kind in cal.KINDS:
+            st = _slot_state(q, kind, now, attempts.get((student.id, q["key"], kind), []),
+                             reopens.get((student.id, q["key"], kind)))
+            if st["state"] == "missed":
+                closed = cal.window_bounds(q, kind)[1]
+                out.append({
+                    "id": None, "status": "missed", "finish_reason": "missed", "total": 0, "correct": 0,
+                    "score": 0, "violations": 0, "started_at": None, "finished_at": closed,
+                    "scope": "quarter", "time_limit_seconds": st["minutes"] * 60,
+                    "quarter_key": q["key"], "kind": kind,
+                })
+    out.sort(key=lambda x: _aware(x["finished_at"] or x["started_at"]) or now, reverse=True)
+    return out
+
+
+# ── teacher: Turon students' status per quarter + reopen ───────────────────
+# Registered before "/{attempt_id}"; these paths have two segments anyway.
+
+@router.get("/teacher/overview")
+async def teacher_overview(
+        quarter_key: Optional[str] = None,
+        db: AsyncSession = Depends(get_db),
+        teacher: Student = Depends(get_current_instructor),
+):
+    now = utcnow()
+    q = _quarter_or_404(quarter_key, now)
+    groups = (await db.execute(
+        select(Group).where(Group.teacher_id == teacher.id).order_by(Group.name)
+    )).scalars().all()
+    members = {}
+    for g in groups:
+        members[g.id] = (await db.execute(
+            select(Student.id, Student.full_name, Student.username)
+            .join(student_groups, student_groups.c.student_id == Student.id)
+            .where(student_groups.c.group_id == g.id, Student.turon_id.is_not(None), Student.is_demo.is_(False))
+            .order_by(Student.full_name, Student.username)
+        )).all()
+    all_ids = list({sid for rows in members.values() for sid, _, _ in rows})
+    attempts, reopens = await _slots(db, all_ids, [q["key"]])
+    out = []
+    for g in groups:
+        students = []
+        for sid, full, uname in members[g.id]:
+            tests = {}
+            for kind in cal.KINDS:
+                st = _slot_state(q, kind, now, attempts.get((sid, q["key"], kind), []),
+                                 reopens.get((sid, q["key"], kind)))
+                st["can_reopen"] = st["state"] in ("missed", "done")
+                tests[kind] = st
+            students.append({"id": sid, "name": full or uname, "tests": tests})
+        if students:
+            out.append({"id": g.id, "name": g.name, "students": students})
+    return {"quarter": _quarter_info(q), "kinds": list(cal.KINDS), "groups": out,
+            "reopen_days": REOPEN_DAYS}
+
+
+class ReopenBody(BaseModel):
+    student_id: int
+    kind: Literal["summative_1", "summative_2", "final"]
+    quarter_key: Optional[str] = None
+
+
+@router.post("/teacher/reopen")
+async def teacher_reopen(
+        body: ReopenBody,
+        db: AsyncSession = Depends(get_db),
+        teacher: Student = Depends(get_current_instructor),
+):
+    """Give one student of the teacher's own group ONE more attempt at a test
+    they missed or already finished, usable for REOPEN_DAYS days."""
+    now = utcnow()
+    q = _quarter_or_404(body.quarter_key, now)
+    owns = (await db.execute(
+        select(student_groups.c.student_id)
+        .join(Group, Group.id == student_groups.c.group_id)
+        .where(Group.teacher_id == teacher.id, student_groups.c.student_id == body.student_id)
+        .limit(1)
+    )).first()
+    if owns is None:
+        raise HTTPException(status_code=403, detail="Bu o'quvchi sizning guruhingizda emas")
+    student = (await db.execute(select(Student).where(Student.id == body.student_id))).scalar_one_or_none()
+    if student is None or not _is_turon(student):
+        raise HTTPException(status_code=404, detail="Turon o'quvchisi topilmadi")
+    attempts, reopens = await _slots(db, [student.id], [q["key"]])
+    st = _slot_state(q, body.kind, now, attempts.get((student.id, q["key"], body.kind), []),
+                     reopens.get((student.id, q["key"], body.kind)))
+    if st["state"] not in ("missed", "done"):
+        raise HTTPException(
+            status_code=409,
+            detail="Faqat o'tkazib yuborilgan yoki topshirilgan testni qayta ochish mumkin",
+        )
+    reopen = SummativeReopen(
+        student_id=student.id, teacher_id=teacher.id, quarter_key=q["key"], kind=body.kind,
+        expires_at=now + timedelta(days=REOPEN_DAYS),
+    )
+    db.add(reopen)
+    await db.commit()
+    return {"ok": True, "expires_at": reopen.expires_at}
 
 
 @router.get("/{attempt_id}")
 async def get_attempt(
         attempt_id: int,
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
 ):
     att = await _mine(db, attempt_id, student)
     await _expire_if_late(db, att)
@@ -479,7 +660,7 @@ async def violation(
         attempt_id: int,
         body: ViolationBody,
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
 ):
     att = await _mine(db, attempt_id, student)
     if att.status != "in_progress":
@@ -506,7 +687,7 @@ async def use_hint(
         attempt_id: int,
         body: HintBody,
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
 ):
     """💡 The server picks the answer for this question (the client then selects
     it). Three per test; asking again about the same question is free."""
@@ -532,7 +713,7 @@ async def save_progress(
         attempt_id: int,
         body: SaveBody,
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
 ):
     """Autosave of the answers so far — used if the test is ended by the
     server (too many exits / time) before the student presses finish."""
@@ -548,7 +729,7 @@ async def submit(
         attempt_id: int,
         body: SaveBody,
         db: AsyncSession = Depends(get_db),
-        student: Student = Depends(get_current_student),
+        student: Student = Depends(get_turon_student),
 ):
     att = await _mine(db, attempt_id, student)
     if att.status == "in_progress":

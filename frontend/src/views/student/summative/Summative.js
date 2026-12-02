@@ -8,10 +8,18 @@ import { useTranslation } from '../../../i18n/useTranslation';
 const TEXT = {
     uz: {
         title: 'Chorak yakuniy testi',
-        sub: "Test siz tugatgan darslardan tuziladi. Javoblar har safar aralash joylashadi.",
-        teacherTest: (t, n, m) => `O'qituvchingiz test belgilagan: «${t}». Savollar shu chorakda tugatgan darslaringizdan tuziladi: ${n} ta savol · ${m} daqiqa.`,
-        teacherDone: (t, sc) => `«${t}» testini topshirgansiz. Natija: ${sc}%. Bu testni qayta topshirib bo'lmaydi.`,
-        plan: (l, n, m) => `Shu chorakda ${l} ta dars tugatgansiz. Test shu darslardan tuziladi: ${n} ta savol · ${m} daqiqa.`,
+        sub: "Har chorakda 3 ta test: Summativ 1, Summativ 2 va Yakuniy. Har biri belgilangan 7 kun ichida ochiq va faqat bir marta topshiriladi. Savollar siz tugatgan darslardan tuziladi.",
+        notTuron: "Summativ testlar faqat Turon maktabi o'quvchilari uchun.",
+        quarter: (n) => `${n}-chorak`,
+        kinds: { summative_1: 'Summativ 1', summative_2: 'Summativ 2', final: 'Yakuniy' },
+        size: (n, m) => `${n} ta savol · ${m} daqiqa`,
+        states: {
+            upcoming: 'Hali ochilmagan', open: 'Ochiq', in_progress: 'Tugallanmagan', done: 'Topshirildi',
+            missed: 'Topshirilmagan', reopened: 'Qayta ochildi', none: '—',
+        },
+        missedScore: '0 ball',
+        missedHint: "O'qituvchi qayta ochishi mumkin",
+        reopenUntil: (d) => `${d} gacha topshiring`,
         notEnough: (min) => `Test uchun kamida ${min} ta savol kerak. Ko'proq dars tugating.`,
         rules: 'Qoidalar',
         rulesList: [
@@ -20,10 +28,6 @@ const TEXT = {
             "3 ta qoidabuzarlikdan keyin test avtomatik tugaydi va shu paytgacha bergan javoblaringiz hisoblanadi.",
             "Nusxa olish, kontekst menyu va F12 o'chirilgan. Vaqt tugasa test o'zi yopiladi.",
         ],
-        retakeWarn: (pct, pts) => `Siz bu testni oldin topshirgansiz. Qayta topshirsangiz, to'plagan ballaringizdan ${pct}% (${pts} ball) ayriladi.`,
-        retakeTitle: 'Qayta topshirish',
-        retakeYes: (pts) => `Ha, ${pts} ball ayirilsin`,
-        penaltyTaken: (pts) => `Ballaringizdan ${pts} ball ayirildi.`,
         hint: 'Yordam',
         hintTip: (n) => `Yordam: ${n} ta qoldi. Bosilsa, shu savolning javobi tanlanadi.`,
         hintNone: "Yordam qolmadi",
@@ -52,17 +56,25 @@ const TEXT = {
         noAnswer: 'Javob berilmagan',
         reasons: { submitted: '', time: "Vaqt tugadi", violations: "Qoidabuzarliklar sababli tugatildi" },
         error: "Xatolik yuz berdi. Qayta urinib ko'ring.",
-        status: { in_progress: 'Tugallanmagan', finished: 'Tugagan' },
+        status: { in_progress: 'Tugallanmagan', finished: 'Tugagan', missed: 'Topshirilmagan' },
         review: "Xatolar tahlili",
         showAll: 'Hammasini ko\'rsatish',
         onlyWrong: "Faqat xatolar",
     },
     ru: {
         title: 'Итоговый тест четверти',
-        sub: 'Тест составляется из пройденных вами уроков. Порядок ответов каждый раз случайный.',
-        teacherTest: (t, n, m) => `Учитель назначил тест: «${t}». Вопросы из уроков, пройденных в этой четверти: ${n} вопросов · ${m} минут.`,
-        teacherDone: (t, sc) => `Вы уже сдали тест «${t}». Результат: ${sc}%. Повторно сдать нельзя.`,
-        plan: (l, n, m) => `В этой четверти вы прошли уроков: ${l}. Тест составляется из них: ${n} вопросов · ${m} минут.`,
+        sub: 'В каждой четверти 3 теста: Суммативное 1, Суммативное 2 и Итоговый. Каждый открыт 7 дней по графику и сдаётся один раз. Вопросы — из пройденных вами уроков.',
+        notTuron: 'Суммативные тесты только для учеников школы Turon.',
+        quarter: (n) => `${n} четверть`,
+        kinds: { summative_1: 'Суммативное 1', summative_2: 'Суммативное 2', final: 'Итоговый' },
+        size: (n, m) => `${n} вопросов · ${m} минут`,
+        states: {
+            upcoming: 'Ещё не открыт', open: 'Открыт', in_progress: 'Не завершён', done: 'Сдан',
+            missed: 'Не сдан', reopened: 'Открыт заново', none: '—',
+        },
+        missedScore: '0 баллов',
+        missedHint: 'Учитель может открыть заново',
+        reopenUntil: (d) => `Сдайте до ${d}`,
         notEnough: (min) => `Нужно минимум ${min} вопросов. Пройдите больше уроков.`,
         rules: 'Правила',
         rulesList: [
@@ -71,10 +83,6 @@ const TEXT = {
             'После 3 нарушений тест завершается автоматически, засчитываются ответы, данные к этому моменту.',
             'Копирование, контекстное меню и F12 отключены. По окончании времени тест закроется сам.',
         ],
-        retakeWarn: (pct, pts) => `Вы уже сдавали этот тест. При пересдаче у вас спишется ${pct}% набранных баллов (${pts} б.).`,
-        retakeTitle: 'Пересдача',
-        retakeYes: (pts) => `Да, списать ${pts} б.`,
-        penaltyTaken: (pts) => `С вас списано ${pts} баллов.`,
         hint: 'Подсказка',
         hintTip: (n) => `Подсказок: ${n}. По нажатию выбирается ответ на этот вопрос.`,
         hintNone: 'Подсказок не осталось',
@@ -103,7 +111,7 @@ const TEXT = {
         noAnswer: 'Нет ответа',
         reasons: { submitted: '', time: 'Время вышло', violations: 'Завершён из-за нарушений' },
         error: 'Произошла ошибка. Попробуйте ещё раз.',
-        status: { in_progress: 'Не завершён', finished: 'Завершён' },
+        status: { in_progress: 'Не завершён', finished: 'Завершён', missed: 'Не сдан' },
         review: 'Разбор ошибок',
         showAll: 'Показать все',
         onlyWrong: 'Только ошибки',
@@ -112,6 +120,11 @@ const TEXT = {
 
 const fmtTime = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+const two = (n) => String(n).padStart(2, '0');
+/** '2026-12-13' -> '13.12' (calendar day, no time zone shift) */
+const dayMonth = (iso) => { const [, m, d] = String(iso || '').split('-'); return d && m ? `${d.slice(0, 2)}.${m}` : ''; };
+/** ISO timestamp -> local 'DD.MM' */
+const localDayMonth = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${two(d.getDate())}.${two(d.getMonth() + 1)}`; };
 
 const fsSupported = () => !!(document.documentElement.requestFullscreen && document.fullscreenEnabled);
 const enterFs = () => {
@@ -153,7 +166,6 @@ export default function Summative() {
     const [away, setAway] = useState(false);
     const [onlyWrong, setOnlyWrong] = useState(true);
     const [confirmOpen, setConfirmOpen] = useState(false);
-    const [retakeOpen, setRetakeOpen] = useState(false);
     const [hintsLeft, setHintsLeft] = useState(3);
     const [hinted, setHinted] = useState([]);
     const [notice, setNotice] = useState('');
@@ -171,8 +183,15 @@ export default function Summative() {
     const jsonHeaders = () => ({ ...headers(), 'Content-Type': 'application/json' });
 
     const loadLobby = useCallback(() => {
-        request(`${API_URL}v1/summative/available?lang=${apiLang}`, 'GET', null, headers()).then(setInfo).catch(() => {});
-        request(`${API_URL}v1/summative/history`, 'GET', null, headers()).then(setHistory).catch(() => {});
+        request(`${API_URL}v1/summative/available?lang=${apiLang}`, 'GET', null, headers())
+            .then((data) => {
+                setInfo(data);
+                if (data && data.eligible) {
+                    request(`${API_URL}v1/summative/history`, 'GET', null, headers()).then(setHistory).catch(() => {});
+                }
+            })
+            // demo accounts get a 403 here: treat as not eligible
+            .catch(() => setInfo({ eligible: false, tests: [] }));
     }, [request, apiLang]);
 
     useEffect(() => { loadLobby(); }, [loadLobby]);
@@ -186,15 +205,10 @@ export default function Summative() {
         setAnswers(Array.from({ length: payload.total }, (_, i) => (payload.answers && Number.isInteger(payload.answers[i]) ? payload.answers[i] : null)));
         setHintsLeft(payload.hints_left ?? 3);
         setHinted(payload.hinted || []);
-        setNotice(payload.penalty ? L.penaltyTaken(payload.penalty) : '');
+        setNotice('');
         setIdx(0);
         setRemaining(payload.remaining_seconds);
         setViolations(payload.violations || 0);
-    };
-
-    // A retake costs points: ask first (in-page dialog), then start.
-    const onStartClick = () => {
-        if (info?.retake && info.penalty > 0) setRetakeOpen(true); else start();
     };
 
     const useHint = async () => {
@@ -208,13 +222,13 @@ export default function Summative() {
         } catch { /* out of hints / finished */ }
     };
 
-    const start = async () => {
+    const start = async (kind) => {
         setBusy(true);
         setError('');
         enterFs(); // must happen inside this click (user gesture)
         try {
             const payload = await request(`${API_URL}v1/summative/start`, 'POST',
-                json({ lang: apiLang }), jsonHeaders());
+                json({ kind, lang: apiLang }), jsonHeaders());
             begin(payload);
         } catch (e) {
             exitFs();
@@ -488,73 +502,95 @@ export default function Summative() {
     }
 
     // ── lobby ──
-    const enough = info && info.questions >= (info.min_questions || 10) && !(info.teacher_set && info.teacher_set.done);
+    const eligible = !!info?.eligible;
+    const tests = info?.tests || [];
     return createPortal(
         <div className="sm-page">
             <div className="sm-card">
                 <button className="sm-link" onClick={() => navigate('/student/dashboard')}>← {L.back}</button>
                 <h1>📝 {L.title}</h1>
-                <p className="sm-sub">{L.sub}</p>
+                {info && !eligible && <p className="sm-warn">{L.notTuron}</p>}
+                {eligible && (
+                    <>
+                        <p className="sm-sub">{L.sub}</p>
+                        <h3 className="sm-quarter">{L.quarter(info.quarter.number)}</h3>
+                        <div className="sm-slots">
+                            {tests.map((t) => {
+                                const startable = t.can_start;
+                                const short = startable && t.state !== 'in_progress'
+                                    && (t.available_questions ?? 0) < (info.min_questions || 10);
+                                return (
+                                    <div key={t.kind} className={`sm-slot is-${t.state}`} data-testid={`sm-slot-${t.kind}`}>
+                                        <div className="sm-slot-head">
+                                            <b>{L.kinds[t.kind]}</b>
+                                            <span className="sm-slot-state">{L.states[t.state] || t.state}</span>
+                                        </div>
+                                        <div className="sm-slot-dates">{dayMonth(t.start)} – {dayMonth(t.end)}</div>
+                                        <div className="sm-slot-size">{L.size(t.questions, t.minutes)}</div>
+                                        {t.state === 'done' && t.score !== null && (
+                                            <div className={`sm-slot-score ${t.score >= 60 ? 'is-pass' : 'is-fail'}`}>{t.score}%</div>
+                                        )}
+                                        {t.state === 'missed' && (
+                                            <>
+                                                <div className="sm-slot-score is-fail">{L.missedScore}</div>
+                                                <small className="sm-slot-hint">{L.missedHint}</small>
+                                            </>
+                                        )}
+                                        {t.state === 'reopened' && t.reopen_until && (
+                                            <small className="sm-slot-hint">{L.reopenUntil(localDayMonth(t.reopen_until))}</small>
+                                        )}
+                                        {short && <small className="sm-warn">{L.notEnough(info.min_questions || 10)}</small>}
+                                        {startable && (
+                                            <button
+                                                className="sm-btn sm-btn--primary sm-start"
+                                                disabled={busy || short || (!!info.in_progress && t.state !== 'in_progress')}
+                                                onClick={() => start(t.kind)}
+                                            >
+                                                {busy ? L.starting : t.state === 'in_progress' ? L.resume : L.start}
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
 
-                {/* disabled: teacher-built summative tests
-                {info && info.teacher_set && (
-                    <p className={info.teacher_set.done ? 'sm-warn' : 'sm-plan'}>
-                        {info.teacher_set.done
-                            ? L.teacherDone(info.teacher_set.title, info.teacher_set.score)
-                            : L.teacherTest(info.teacher_set.title, info.teacher_set.count, info.teacher_set.minutes)}
-                    </p>
-                )}
-                */}
-                {info && !info.teacher_set && <p className="sm-plan">{L.plan(info.lessons, info.planned, info.minutes)}</p>}
-                {info && !info.teacher_set && !enough && <p className="sm-warn">{L.notEnough(info.min_questions)}</p>}
+                        <div className="sm-rules">
+                            <b>{L.rules}</b>
+                            <ul>{L.rulesList.map((r) => <li key={r}>{r}</li>)}</ul>
+                        </div>
 
-                <div className="sm-rules">
-                    <b>{L.rules}</b>
-                    <ul>{L.rulesList.map((r) => <li key={r}>{r}</li>)}</ul>
-                </div>
+                        {error && <p className="sm-warn">{error}</p>}
 
-                {info?.retake && info.penalty > 0 && <p className="sm-warn">{L.retakeWarn(info.penalty_pct, info.penalty)}</p>}
-                {error && <p className="sm-warn">{error}</p>}
-                <button className="sm-btn sm-btn--primary sm-start" disabled={busy || (!enough && !info?.in_progress)} onClick={onStartClick}>
-                    {busy ? L.starting : info?.in_progress ? L.resume : L.start}
-                </button>
-
-                <h3>{L.history}</h3>
-                {history.length === 0 && <p className="sm-sub">{L.noHistory}</p>}
-                <div className="sm-history">
-                    {history.map((h) => (
-                        <div key={h.id} className="sm-hist-row">
-                            <span>{new Date(h.started_at).toLocaleDateString()}</span>
-                            <span>{h.total} ta</span>
-                            <b className={h.score >= 60 ? 'is-pass' : 'is-fail'}>
-                                {h.status === 'finished' ? `${h.score}%` : L.status[h.status]}
-                            </b>
-                            {h.status === 'finished' && (
-                                <button
-                                    className="sm-link"
-                                    onClick={async () => {
-                                        try { setResult(await request(`${API_URL}v1/summative/${h.id}`, 'GET', null, headers())); } catch { setError(L.error); }
-                                    }}
+                        <h3>{L.history}</h3>
+                        {history.length === 0 && <p className="sm-sub">{L.noHistory}</p>}
+                        <div className="sm-history">
+                            {history.map((h) => (
+                                <div
+                                    key={h.id ?? `missed-${h.quarter_key}-${h.kind}`}
+                                    className="sm-hist-row"
+                                    data-testid={h.id ? `sm-hist-${h.id}` : `sm-hist-missed-${h.quarter_key}-${h.kind}`}
                                 >
-                                    {L.review}
-                                </button>
-                            )}
+                                    <span>{new Date(h.started_at || h.finished_at).toLocaleDateString()}</span>
+                                    <span>{h.kind ? L.kinds[h.kind] : `${h.total} ta`}</span>
+                                    <b className={h.score >= 60 ? 'is-pass' : 'is-fail'}>
+                                        {h.status === 'finished' ? `${h.score}%` : h.status === 'missed' ? `${L.status.missed} · 0` : L.status[h.status]}
+                                    </b>
+                                    {h.status === 'finished' && (
+                                        <button
+                                            className="sm-link"
+                                            onClick={async () => {
+                                                try { setResult(await request(`${API_URL}v1/summative/${h.id}`, 'GET', null, headers())); } catch { setError(L.error); }
+                                            }}
+                                        >
+                                            {L.review}
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
                         </div>
-                    ))}
-                </div>
+                    </>
+                )}
             </div>
-            {retakeOpen && (
-                <div className="sm-away sm-confirm">
-                    <div className="sm-away-card sm-confirm-card">
-                        <h2>{L.retakeTitle}</h2>
-                        <p>{L.retakeWarn(info.penalty_pct, info.penalty)}</p>
-                        <div className="sm-row sm-confirm-row">
-                            <button className="sm-btn" onClick={() => setRetakeOpen(false)}>{L.cancel}</button>
-                            <button className="sm-btn sm-btn--danger" onClick={() => { setRetakeOpen(false); start(); }}>{L.retakeYes(info.penalty)}</button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>,
         document.body
     );

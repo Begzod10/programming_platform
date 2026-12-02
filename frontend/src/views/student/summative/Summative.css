@@ -101,3 +101,20 @@
 .sm-option.is-hint { border-color: #ffcf66; box-shadow: 0 0 0 3px rgba(255, 207, 102, 0.25); }
 .sm-notice { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 5; background: #3a2a10; color: #ffe29a; padding: 8px 16px; border-radius: 999px; font-weight: 700; animation: sm-fade 5s forwards; }
 @keyframes sm-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ── Turon calendar: the quarter's three tests ── */
+.sm-quarter { margin: 14px 0 8px; }
+.sm-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.sm-slot {
+    display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 14px;
+    background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.sm-slot.is-open, .sm-slot.is-reopened, .sm-slot.is-in_progress { border-color: rgba(108, 92, 231, 0.7); background: rgba(108, 92, 231, 0.14); }
+.sm-slot.is-missed { border-color: rgba(240, 85, 107, 0.45); }
+.sm-slot-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sm-slot-state { font-size: 0.8rem; opacity: 0.8; }
+.sm-slot-dates { font-weight: 700; }
+.sm-slot-size { font-size: 0.85rem; opacity: 0.75; }
+.sm-slot-score { font-size: 1.6rem; font-weight: 900; }
+.sm-slot-hint { opacity: 0.8; }
+.sm-slot .sm-start { margin-top: auto; }

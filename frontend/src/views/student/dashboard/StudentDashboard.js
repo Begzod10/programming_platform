@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { API_URL, headers } from '../../../api/search/base';
 import { useTranslation } from '../../../i18n/useTranslation';
 import AppHeader from '../../../components/appheader/AppHeader';
+import { canTakeSummative } from '../summative/summativeAccess';
 import './StudentDashboard.css';
 import { BookOpen, Trophy, Award, Medal, Flame, ArrowRight, ClipboardCheck } from 'lucide-react';
 
@@ -314,15 +315,17 @@ export default function StudentDashboard() {
                     </div>
                 </div>
 
-                {/* ── end-of-quarter summative test ── */}
-                <button className="db-summative db-rise" style={{ animationDelay: '.06s' }} onClick={() => go('summative')}>
-                    <span className="db-summative-icon"><ClipboardCheck size={28} /></span>
-                    <span className="db-summative-text">
-                        <b>{ru ? 'Итоговый тест четверти (суммативное)' : 'Chorak yakuniy testi (Summativ)'}</b>
-                        <small>{ru ? '25 или 50 вопросов по пройденным урокам' : "Tugatgan darslaringizdan 25 yoki 50 ta savol"}</small>
-                    </span>
-                    <ArrowRight size={20} />
-                </button>
+                {/* ── end-of-quarter summative test (Turon students only) ── */}
+                {canTakeSummative(me) && (
+                    <button className="db-summative db-rise" style={{ animationDelay: '.06s' }} onClick={() => go('summative')}>
+                        <span className="db-summative-icon"><ClipboardCheck size={28} /></span>
+                        <span className="db-summative-text">
+                            <b>{ru ? 'Итоговый тест четверти (суммативное)' : 'Chorak yakuniy testi (Summativ)'}</b>
+                            <small>{ru ? 'Суммативное 1, 2 и итоговый — по графику четверти' : "Summativ 1, 2 va yakuniy — chorak jadvali bo'yicha"}</small>
+                        </span>
+                        <ArrowRight size={20} />
+                    </button>
+                )}
 
                 {/* ── feature cards ── */}
                 <div className="db-features">
