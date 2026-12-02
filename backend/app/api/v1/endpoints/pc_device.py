@@ -13,6 +13,7 @@ from fastapi.security import OAuth2PasswordBearer
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.websockets import WebSocketState
 
 from app.core.rate_limit import failure_block_active, rate_limit, record_failure
 from app.core.security import create_pc_token, decode_pc_token
@@ -270,10 +271,12 @@ async def pc_ws(
     if (sess is None or sess.signed_out_at is not None
             or sess.student_id != claims["stu"]
             or claims["sub"] != f"pc:{sess.device_id}"):
+        await db.rollback()  # release the connection before the client sees the close
         await websocket.close(code=4001)
         return
     device = await db.get(PcDevice, sess.device_id)
     if device is None:
+        await db.rollback()
         await websocket.close(code=4001)
         return
     device_id = device.id
@@ -286,6 +289,7 @@ async def pc_ws(
         # student's state: compute for THIS socket's session, or close.
         sess = await db.get(PcSession, ses_id)
         if sess is None or sess.signed_out_at is not None:
+            await db.rollback()
             await websocket.close(code=4001)
             return
         state = await compute_state(db, device, sess)
@@ -296,6 +300,10 @@ async def pc_ws(
         await websocket.send_json({"type": "state", **state})
         while True:
             raw = await websocket.receive_text()
+            if websocket.application_state != WebSocketState.CONNECTED:
+                # Closed from outside while we waited (logout / newer login -> close_all):
+                # drop the stale frame without touching the DB, and stop.
+                break
             try:
                 msg = json.loads(raw)
             except ValueError:
@@ -314,6 +322,7 @@ async def pc_ws(
             app_name = msg.get("app")
             device = await db.get(PcDevice, device_id)
             if device is None:
+                await db.rollback()
                 await websocket.close(code=4001)
                 break
             device.last_seen_at = datetime.now(timezone.utc)

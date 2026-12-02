@@ -196,18 +196,37 @@ def _last_seen(client, machine_key_prefix_host="lab-ws"):
     return client.portal.call(_read)
 
 
-def test_heartbeat_after_logout_closes_4001_and_does_not_write(client):
+def test_heartbeat_after_logout_closes_4001_and_does_not_write(client, monkeypatch, caplog):
+    import threading
+    from app.api.v1.endpoints import pc_device
+
     _, token = _signin(client)
     with client.websocket_connect(f"/api/v1/pc/ws?token={token}") as ws:
         ws.receive_json()
         r = client.post("/api/v1/pc/logout", headers={"Authorization": f"Bearer {token}"})
         assert r.status_code == 200
         before = _last_seen(client)
+
+        # The handler's `finally` unregisters the socket once it has fully stopped.
+        handler_done = threading.Event()
+        orig_disconnect = pc_device.pc_ws_manager.disconnect
+
+        def _disconnect(key, sock):
+            orig_disconnect(key, sock)
+            handler_done.set()
+        monkeypatch.setattr(pc_device.pc_ws_manager, "disconnect", _disconnect)
+
         with pytest.raises(WebSocketDisconnect) as ei:
             ws.send_json({"type": "hb", "app": "stale.exe"})
             ws.receive_json()
         assert ei.value.code == 4001
+        # Leave only after the server side has finished with the stale heartbeat: tearing the
+        # client down mid-query is what hung CI (a cancelled aiosqlite call leaks its connection).
+        assert handler_done.wait(10), "ws handler did not stop after the post-logout heartbeat"
     assert _last_seen(client) == before
+    # The socket was already closed by logout: the stale heartbeat must be dropped quietly,
+    # not run through the DB and then crash on a second close().
+    assert not [r for r in caplog.records if "pc ws closed on error" in r.getMessage()]
 
 
 def test_heartbeat_rechecks_session_even_without_forced_close(client):
