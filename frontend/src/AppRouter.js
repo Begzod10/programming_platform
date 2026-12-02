@@ -32,7 +32,7 @@ import CodeTaskPage       from './views/student/codetasks/CodeTaskPage';
 import DailyChallenge     from './views/student/early-learning/DailyChallenge';
 import StickerAlbum       from './views/student/early-learning/StickerAlbum';
 import Summative          from './views/student/summative/Summative';
-// import TeacherSummative   from './views/teacher/summative/TeacherSummative'; // disabled: teacher-built summative tests
+import TeacherSummative   from './views/teacher/summative/TeacherSummative'; // Turon summatives: status + reopen
 
 // ── Teacher views ──
 import TeacherCourses           from './views/teacher/courses/TeacherCourses/TeacherCourses';
@@ -175,9 +175,7 @@ function AppRouter() {
                 <Route path="review"                                      element={<TeacherReview />} />
                 <Route path="penalties"                                   element={<TeacherPenalties />} />
                 <Route path="telegram"                                    element={<TeacherTelegram />} />
-                {/* disabled: teacher-built summative tests
                 <Route path="summative"                                   element={<TeacherSummative />} />
-                */}
                 <Route path="pc"                                          element={<PcControl />} />
                 <Route path="students"                                    element={<MyStudents />} />
                 <Route path="students/:studentId"                         element={<StudentProfilePage />} />

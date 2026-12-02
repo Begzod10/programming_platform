@@ -111,6 +111,14 @@ async def _reconcile_indexes(conn) -> None:
         text("ALTER TABLE IF EXISTS summative_sets ADD COLUMN IF NOT EXISTS question_count INTEGER NOT NULL DEFAULT 25"),
         text("ALTER TABLE IF EXISTS summative_sets ALTER COLUMN question_ids DROP NOT NULL"),
         text("ALTER TABLE IF EXISTS summative_sets ADD COLUMN IF NOT EXISTS quarter INTEGER NOT NULL DEFAULT 0"),
+        # 2026-12: Turon calendar summatives (one attempt per student/quarter/kind)
+        text("ALTER TABLE IF EXISTS summative_attempts ADD COLUMN IF NOT EXISTS quarter_key VARCHAR(16)"),
+        text("ALTER TABLE IF EXISTS summative_attempts ADD COLUMN IF NOT EXISTS kind VARCHAR(16)"),
+        text("ALTER TABLE IF EXISTS summative_attempts ADD COLUMN IF NOT EXISTS attempt_no INTEGER"),
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_summative_attempt_slot "
+            "ON summative_attempts (student_id, quarter_key, kind, attempt_no)"
+        ),
         # 2026-06-01: submissions(student_id, lesson_id) partial unique
         # to close the submit_lesson_project TOCTOU. Partial because
         # standalone (lesson_id IS NULL) projects can repeat.
