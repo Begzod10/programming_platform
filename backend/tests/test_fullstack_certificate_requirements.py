@@ -1,0 +1,191 @@
+import pytest
+from sqlalchemy import select
+
+from app.models.course import Course
+from app.models.team_project import (
+    TeamProjectPeerRating, TeamProjectTask, TaskStatus, TeamStatus,
+)
+from app.services import fullstack_certificate as fc
+from tests.fullstack_helpers import make_student, make_team
+
+
+def _req(reqs, key):
+    return next(r for r in reqs if r["key"] == key)
+
+
+async def _setup(async_client, db):
+    s = await make_student(async_client, "fs_s")
+    t = await make_student(async_client, "fs_t")
+    return s, t
+
+
+def _task(sid, area="javascript", **kw):
+    d = dict(student_id=sid, level="Advanced", ai_score=90,
+             status=TaskStatus.approved, skill_area=area, files=None)
+    d.update(kw)
+    return d
+
+
+def test_task_layer_from_skill_area_and_files():
+    assert fc.task_layer({"skill_area": "javascript"}) == "frontend"
+    assert fc.task_layer({"skill_area": "fastapi"}) == "backend"
+    assert fc.task_layer({"skill_area": "aiogram"}) == "bot"
+    assert fc.task_layer({"files": ["app.py"]}) == "backend"
+    assert fc.task_layer({"files": ["static/app.js"]}) == "frontend"
+    assert fc.task_layer({}) is None
+
+
+async def test_frontend_needs_two_advanced_85_tasks_in_reviewed_teams(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    r = _req(await fc.compute_requirements(db_session, s), "frontend")
+    assert r["done"] is False and r["progress"] == "1/2"
+
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    r = _req(await fc.compute_requirements(db_session, s), "frontend")
+    assert r["done"] is True and r["progress"] == "2/2"
+    assert len(r["evidence"]) == 2
+    for e in r["evidence"]:
+        assert e["task_title"] and e["stack"] == "vanilla"
+
+
+async def test_low_score_intermediate_and_unfinished_teams_do_not_count(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, ai_score=84)])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, level="Intermediate")])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
+                    team_status=TeamStatus.submitted, final_status="Rejected", tasks=[_task(s)])
+    # reviewed team whose final project is Rejected does not count either
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
+                    team_status=TeamStatus.reviewed, final_status="Rejected", tasks=[_task(s)])
+    r = _req(await fc.compute_requirements(db_session, s), "frontend")
+    assert r["done"] is False and r["progress"] == "0/2"
+
+
+async def test_reopened_task_stops_counting(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    task = (await db_session.execute(
+        select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalar_one()
+    task.status = TaskStatus.changes_requested
+    await db_session.commit()
+    r = _req(await fc.compute_requirements(db_session, s), "frontend")
+    assert r["progress"] == "0/2"
+
+
+async def test_teammates_task_does_not_count(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    mate = await make_student(async_client, "fs_m")
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[_task(mate)])
+    r = _req(await fc.compute_requirements(db_session, s), "frontend")
+    assert r["progress"] == "0/2"
+
+
+async def test_integrator_needs_lead_and_grade_A(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    mate = await make_student(async_client, "fs_m")
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, grade="B", tasks=[])
+    assert _req(await fc.compute_requirements(db_session, s), "integrator")["done"] is False
+
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, grade="A", tasks=[])
+    r = _req(await fc.compute_requirements(db_session, s), "integrator")
+    assert r["done"] is True and r["progress"] == "1/1"
+
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=mate, grade="A", tasks=[])
+    r = _req(await fc.compute_requirements(db_session, mate), "integrator")
+    assert r["done"] is True
+    # s is only a member there; still one lead team only
+    assert _req(await fc.compute_requirements(db_session, s), "integrator")["progress"] == "1/1"
+
+
+async def test_integrator_member_not_lead_does_not_count(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    mate = await make_student(async_client, "fs_m")
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=mate, grade="A", tasks=[])
+    r = _req(await fc.compute_requirements(db_session, s), "integrator")
+    assert r["done"] is False
+
+
+async def test_stacks_counts_distinct_backend_stacks_without_aiogram(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="vanilla",
+                    tasks=[_task(s, "flask")])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="aiogram",
+                    tasks=[_task(s, "fastapi")])
+    r = _req(await fc.compute_requirements(db_session, s), "stacks")
+    assert r["done"] is False
+
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="express",
+                    tasks=[_task(s, "node")])
+    r = _req(await fc.compute_requirements(db_session, s), "stacks")
+    assert r["done"] is True
+    assert "Flask" in r["progress"] and "Node/Express" in r["progress"]
+
+
+async def _rate(db, team, rated, raters, scores):
+    for rater, score in zip(raters, scores):
+        db.add(TeamProjectPeerRating(team_id=team.id, rater_student_id=rater,
+                                     rated_student_id=rated, score=score))
+    await db.commit()
+
+
+async def test_peers_needs_avg_4_and_4_ratings_from_finished_teams(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    raters = [await make_student(async_client, "fs_r") for _ in range(4)]
+    team = await make_team(db_session, teacher_id=t, students=[s] + raters, lead_id=s, tasks=[])
+    await _rate(db_session, team, s, raters[:3], [5, 5, 5])
+    r = _req(await fc.compute_requirements(db_session, s), "peers")
+    assert r["done"] is False
+
+    await _rate(db_session, team, s, raters[3:], [2])
+    # 5,5,5,2 -> 4.25
+    r = _req(await fc.compute_requirements(db_session, s), "peers")
+    assert r["done"] is True and r["progress"] == "4.3 (4)"
+
+    # ratings from a working team are ignored
+    wteam = await make_team(db_session, teacher_id=t, students=[s] + raters, lead_id=s,
+                            team_status=TeamStatus.working, tasks=[])
+    await _rate(db_session, wteam, s, raters, [1, 1, 1, 1])
+    r = _req(await fc.compute_requirements(db_session, s), "peers")
+    assert r["progress"] == "4.3 (4)"
+
+
+async def test_courses_uses_course_completion(async_client, db_session, monkeypatch):
+    s, t = await _setup(async_client, db_session)
+    for title in fc.BASE_COURSES:
+        db_session.add(Course(title=title, description="d", instructor_id=t,
+                              difficulty_level="Beginner", duration_weeks=1, max_points=10))
+    await db_session.commit()
+    ids = {c.id: c.title for c in (await db_session.execute(select(Course))).scalars()}
+
+    async def fake(db, student_id, course_id):
+        return ids[course_id] != "SQL va PostgreSQL Asoslari"
+    monkeypatch.setattr(fc, "check_course_completion", fake)
+    r = _req(await fc.compute_requirements(db_session, s), "courses")
+    assert r["done"] is False and r["progress"] == "3/4"
+
+    async def allok(db, student_id, course_id):
+        return True
+    monkeypatch.setattr(fc, "check_course_completion", allok)
+    r = _req(await fc.compute_requirements(db_session, s), "courses")
+    assert r["done"] is True and r["progress"] == "4/4"
+
+
+async def test_locked_requirements_block_request(async_client, db_session, monkeypatch):
+    s, _ = await _setup(async_client, db_session)
+    reqs = await fc.compute_requirements(db_session, s)
+    assert len(reqs) == 15
+    assert sum(1 for r in reqs if r["locked"]) == 9
+    for r in reqs:
+        if r["locked"]:
+            assert r["done"] is False and r["progress"] == "" and r["evidence"] == []
+
+    async def ok(db, sid):
+        return fc.RequirementResult(done=True, progress="ok", evidence=[])
+    active = [fc.Requirement(r.key, r.title_uz, r.title_ru, r.locked, ok if not r.locked else None)
+              for r in fc.REQUIREMENTS]
+    monkeypatch.setattr(fc, "REQUIREMENTS", active)
+    assert fc.can_request(await fc.compute_requirements(db_session, s)) is False
+
+    monkeypatch.setattr(fc, "REQUIREMENTS", [r for r in active if not r.locked])
+    assert fc.can_request(await fc.compute_requirements(db_session, s)) is True
