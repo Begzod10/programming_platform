@@ -76,7 +76,7 @@ test('shows failed note and retry date', async () => {
   }));
   render(<FullStackRoadmap />);
   expect(await screen.findByText(/Algoritmlarni takrorlang/)).toBeInTheDocument();
-  expect(screen.getByText(/2026/)).toBeInTheDocument();
+  expect(screen.getAllByText(/2026/).length).toBeGreaterThan(0);
 });
 
 test('shows certificate link', async () => {
