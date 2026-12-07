@@ -1,0 +1,87 @@
+import React from 'react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom';
+
+const mockRequest = jest.fn();
+jest.mock('../api/search/base', () => ({
+  API_URL: 'http://test/api/',
+  useHttp: () => ({ request: mockRequest }),
+  headers: () => ({}),
+}));
+
+import FullStackRoadmap from '../components/fullstack/FullStackRoadmap';
+
+const req = (o = {}) => ({
+  key: 'frontend', title_uz: 'Frontend', title_ru: 'Фронтенд',
+  locked: false, done: true, progress: '2/2', evidence: [], ...o,
+});
+
+const me = (o = {}) => ({
+  requirements: [
+    req({ key: 'frontend', title_uz: 'Frontend (Advanced, >=85)', evidence: [{
+      project_title: 'Shop', task_title: 'Cart page', stack: 'flask', ai_score: 90,
+      grade: 'Advanced', github_url: 'https://github.com/x/y', date: '2026-12-01',
+    }] }),
+    req({ key: 'backend', title_uz: 'Backend' }),
+    req({ key: 'integrator', title_uz: 'Integrator', done: false, progress: '0/1' }),
+    req({ key: 'stacks', title_uz: 'Stek', done: true, progress: 'Flask, Express' }),
+    req({ key: 'peers', title_uz: 'Jamoa bahosi', done: false, progress: '3.0' }),
+    req({ key: 'base', title_uz: 'Asos kurslari', done: true, progress: 'ok' }),
+    req({ key: 'react_ts', title_uz: 'React + TypeScript', locked: true, done: false, progress: '' }),
+    req({ key: 'tests', title_uz: 'Testlar', locked: true, done: false, progress: '' }),
+  ],
+  can_request: false, open_defense: null, last_failed: null, retry_after: null, certificate: null,
+  ...o,
+});
+
+beforeEach(() => mockRequest.mockReset());
+
+test('renders active and locked requirements with counts', async () => {
+  mockRequest.mockResolvedValue(me());
+  render(<FullStackRoadmap />);
+  expect(await screen.findByText('4 / 6')).toBeInTheDocument();
+  expect(screen.getAllByText(/tez orada/i)).toHaveLength(2);
+  expect(screen.getByRole('button', { name: /Himoyaga so'rash/ })).toBeDisabled();
+  expect(screen.getByText(/2 talab bajarilmagan, 2 talab hali qo'shilmagan/)).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: /isbot/i })[0]);
+  expect(screen.getByRole('link', { name: /Cart page/ })).toHaveAttribute('href', 'https://github.com/x/y');
+});
+
+test('request button posts and shows pending', async () => {
+  mockRequest.mockResolvedValueOnce(me({ can_request: true }));
+  render(<FullStackRoadmap />);
+  const btn = await screen.findByRole('button', { name: /Himoyaga so'rash/ });
+  expect(btn).toBeEnabled();
+  mockRequest.mockResolvedValueOnce({});
+  mockRequest.mockResolvedValueOnce(me({ open_defense: { id: 1, status: 'requested' } }));
+  fireEvent.click(btn);
+  expect(await screen.findByText('Himoya kutilmoqda')).toBeInTheDocument();
+  expect(mockRequest).toHaveBeenCalledWith('http://test/api/v1/fullstack/defense', 'POST', expect.anything(), expect.anything());
+});
+
+test('shows an error line when the request fails', async () => {
+  mockRequest.mockResolvedValueOnce(me({ can_request: true }));
+  render(<FullStackRoadmap />);
+  const btn = await screen.findByRole('button', { name: /Himoyaga so'rash/ });
+  mockRequest.mockRejectedValueOnce(new Error('409'));
+  mockRequest.mockResolvedValueOnce(me({ can_request: true }));
+  fireEvent.click(btn);
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
+});
+
+test('shows failed note and retry date', async () => {
+  mockRequest.mockResolvedValue(me({
+    last_failed: { teacher_note: 'Algoritmlarni takrorlang', checks: {}, decided_at: '2026-12-01T10:00:00Z' },
+    retry_after: '2026-12-15T10:00:00Z',
+  }));
+  render(<FullStackRoadmap />);
+  expect(await screen.findByText(/Algoritmlarni takrorlang/)).toBeInTheDocument();
+  expect(screen.getByText(/2026/)).toBeInTheDocument();
+});
+
+test('shows certificate link', async () => {
+  mockRequest.mockResolvedValue(me({ certificate: { code: 'ABCDEFGH23', issued_at: '2026-12-01T10:00:00Z', revoked: false } }));
+  render(<FullStackRoadmap />);
+  const link = await screen.findByRole('link', { name: /ABCDEFGH23/ });
+  expect(link).toHaveAttribute('href', '/verify/ABCDEFGH23');
+});
