@@ -32,6 +32,7 @@ from app.api.v1.endpoints import dictionary
 from app.api.v1.endpoints import practice as dict_practice
 from app.api.v1.endpoints import team_game_session, team_game_session_reports, team_game_questions
 from app.api.v1.endpoints import team_project
+from app.api.v1.endpoints import fullstack
 from app.api.v1.endpoints import lesson_questions
 from app.api.v1.endpoints import parent
 from app.api.v1.endpoints import bot_stats
@@ -98,6 +99,7 @@ api_router.include_router(code_checks.teacher_router, prefix="/teacher/code-chec
 api_router.include_router(teacher_code_tasks.router, prefix="/teacher/code-tasks", tags=["Teacher - Code Tasks"])
 api_router.include_router(code_tasks.router, prefix="/code-tasks", tags=["Code Tasks"])
 api_router.include_router(team_project.router, prefix="/team-projects", tags=["Team Projects"])
+api_router.include_router(fullstack.router, prefix="/fullstack", tags=["Full Stack"])
 api_router.include_router(classroom_integration.router, prefix="/integrations", tags=["Classroom Integration"])
 api_router.include_router(notifications.router, prefix="/notifications", tags=["Notifications"])
 api_router.include_router(daily_quota.router, prefix="/daily", tags=["Daily Quota"])

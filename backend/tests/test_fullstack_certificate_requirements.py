@@ -108,6 +108,7 @@ async def test_integrator_member_not_lead_does_not_count(async_client, db_sessio
 
 async def test_stacks_counts_distinct_backend_stacks_without_aiogram(async_client, db_session):
     s, t = await _setup(async_client, db_session)
+    assert _req(await fc.compute_requirements(db_session, s), "stacks")["progress"] == "0"
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="vanilla",
                     tasks=[_task(s, "flask")])
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="aiogram",

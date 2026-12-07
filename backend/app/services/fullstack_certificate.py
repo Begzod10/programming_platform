@@ -165,7 +165,7 @@ async def _check_stacks(db, student_id):
         stacks.append(key)
         evidence.append(_evidence(t, team, p))
     labels = [TECH_STACKS_BY_KEY.get(k, {}).get("backend", k) for k in stacks]
-    return RequirementResult(len(stacks) >= MIN_STACKS, ", ".join(labels), evidence)
+    return RequirementResult(len(stacks) >= MIN_STACKS, ", ".join(labels) or "0", evidence)
 
 
 async def _check_peers(db, student_id):
@@ -236,3 +236,17 @@ async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
 
 def can_request(reqs: list[dict]) -> bool:
     return all(r["done"] and not r["locked"] for r in reqs)
+
+
+async def own_teacher_id(db: AsyncSession, student_id: int) -> Optional[int]:
+    """Teacher of the team project the student joined most recently."""
+    from app.models.team_project import TeamProject, TeamProjectMember
+    row = (await db.execute(
+        select(TeamProject.teacher_id)
+        .join(TeamProjectTeam, TeamProjectTeam.team_project_id == TeamProject.id)
+        .join(TeamProjectMember, TeamProjectMember.team_id == TeamProjectTeam.id)
+        .where(TeamProjectMember.student_id == student_id)
+        .order_by(TeamProjectTeam.created_at.desc(), TeamProjectTeam.id.desc())
+        .limit(1)
+    )).first()
+    return row[0] if row else None
