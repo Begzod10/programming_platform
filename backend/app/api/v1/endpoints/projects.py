@@ -22,7 +22,7 @@ from app.services.ranking_service import RankingService
 from fastapi.responses import FileResponse
 from app.services.grok_service import analyze_project_with_grok
 from app.services.lesson_context_resolver import load_lesson_context_for_project
-from app.services.ai_review_service import run_ai_review_for_project
+from app.services.ai_review_service import is_team_final_project, run_ai_review_for_project
 from app.services.file_format_check import zip_format_warnings
 from app.services.github_repo_service import zip_bytes_have_code_file, zip_plain_text_only_names
 from app.services.integrity_check import PLAIN_TEXT_UPLOAD_MESSAGE
@@ -392,6 +392,11 @@ async def review_project(
     prev_applied = project.points_applied
     if prev_applied is None:
         prev_applied = (project.points_earned or 0) if project.status == "Approved" else 0
+    # A team final is paid by the team-points service, never with the
+    # ordinary project award (see ai_review_service.is_team_final_project):
+    # nothing was credited for it, so nothing is added or revoked.
+    if await is_team_final_project(db, project.id):
+        new_applied = prev_applied = 0
     delta = new_applied - prev_applied
     if delta > 0:
         await ranking_service.add_points_to_student(project.student_id, delta)
@@ -553,7 +558,8 @@ async def regrade_project(
     # can no longer tell the old grade was ever "Approved", so its own
     # revoke-before-reaward guard would never fire for the points already
     # earned by the grade being replaced.
-    if db_project.status == "Approved" and (db_project.points_earned or 0) > 0:
+    if (db_project.status == "Approved" and (db_project.points_earned or 0) > 0
+            and not await is_team_final_project(db, db_project.id)):
         await RankingService(db).revoke_earned_points(
             db_project.student_id, db_project.points_earned)
     db_project.reviewed_at = None
@@ -736,7 +742,8 @@ async def upload_project_zip_by_id(
         # here first, points already earned by an earlier Approved review
         # are orphaned forever if the resubmission fails/scores low, or
         # silently doubled if it re-passes.
-        if db_project.status == "Approved" and (db_project.points_earned or 0) > 0:
+        if (db_project.status == "Approved" and (db_project.points_earned or 0) > 0
+                and not await is_team_final_project(db, db_project.id)):
             await RankingService(db).revoke_earned_points(
                 db_project.student_id, db_project.points_earned)
         db_project.reviewed_at = None

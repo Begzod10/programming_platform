@@ -550,7 +550,9 @@ const StudentTeamProject = () => {
 
             {team.can_refinalize && (
                 <p className="stp-muted">
-                    {ru ? 'Финальный проект не прошёл проверку: ' : "Yakuniy loyiha tekshiruvdan o'tmadi: "}
+                    {ru ? 'Финальный проект не прошёл проверку' : "Yakuniy loyiha tekshiruvdan o'tmadi"}
+                    {team.final_score != null && ` (${ru ? 'оценка ИИ' : 'AI bahosi'}: ${team.final_score}/100)`}
+                    {': '}
                     {team.final_feedback || (ru ? 'репозиторий недоступен.' : 'repozitoriy ochilmadi.')}
                     {role === 'lead' && (ru ? ' Исправьте и отправьте ещё раз.' : " Tuzatib, qayta topshiring.")}
                 </p>

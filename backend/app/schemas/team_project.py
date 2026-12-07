@@ -131,10 +131,12 @@ class TeamRead(BaseModel):
     members: List[MemberRead] = []
     tasks: List[TaskRead] = []
     # Set only on the student's own team in GET /my: the final Project was
-    # rejected without a review (private/empty repo), so the lead may
-    # finalize again; final_feedback says why.
+    # rejected (private/empty repo, or graded below 75), so the lead may
+    # finalize again; final_feedback says why, final_score is the AI score
+    # (None when there was no review).
     can_refinalize: bool = False
     final_feedback: Optional[str] = None
+    final_score: Optional[int] = None
 
 
 class TeamProjectRead(BaseModel):

@@ -263,6 +263,28 @@ describe('StudentTeamProject — final project rejected without a review', () =>
   });
 });
 
+describe('StudentTeamProject — final project graded and rejected', () => {
+  test('the lead sees the AI score and feedback and gets the form back (reviewed team)', async () => {
+    mockRequest.mockResolvedValue([]);
+    mockRequest.mockResolvedValueOnce([{
+      ...baseEntry({
+        status: 'reviewed',
+        tasks: [baseTask({ status: 'approved' })],
+        can_refinalize: true,
+        final_feedback: 'Testlar yo\'q',
+        final_score: 62,
+      }),
+      my_role: 'lead',
+    }]);
+    render(<StudentTeamProject />);
+
+    expect(await screen.findByText(/Testlar yo'q/)).toBeInTheDocument();
+    expect(screen.getByText(/62\/100/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Yakuniy loyihani topshirish/ })).toBeInTheDocument();
+    expect(screen.queryByText(/allaqachon yakuniy topshirildi/)).not.toBeInTheDocument();
+  });
+});
+
 describe('StudentTeamProject — the handed-in code of the team', () => {
   const twoMembers = [
     baseMember({ student_id: 1, full_name: 'Aziz Aliyev' }),

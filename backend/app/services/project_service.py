@@ -217,7 +217,10 @@ class ProjectService:
             from app.models.lesson import LessonCompletion, Lesson
             ranking = RankingService(self.db)
 
-            if (project.points_earned or 0) > 0:
+            # A team final never got the ordinary award (ai_review_service.
+            # is_team_final_project), so there is nothing to take back.
+            from app.services.ai_review_service import is_team_final_project
+            if (project.points_earned or 0) > 0 and not await is_team_final_project(self.db, project.id):
                 await ranking.revoke_earned_points(student_id, project.points_earned)
 
             sub_res = await self.db.execute(
