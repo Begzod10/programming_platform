@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { API_URL, useHttp, headers } from '../../../api/search/base';
 import { isStuckWithNoManualPlan } from './isStuckWithNoManualPlan';
 import { archivable, projectsForTab, bulkArchiveLabel, bulkArchiveConfirm } from './archive';
+import FullStackDefenses from './FullStackDefenses';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { pickLang } from '../../../utils/pickLang';
 import './TeacherTeamProjects.css';
@@ -435,6 +436,8 @@ const TeacherTeamProjects = () => {
             {showCreate && (
                 <CreateModal onClose={() => setShowCreate(false)} onCreated={reload} />
             )}
+
+            <FullStackDefenses />
         </div>
     );
 };

@@ -54,3 +54,16 @@ test('empty state', async () => {
     render(<TeacherNotifications />);
     expect(await screen.findByText("Hozircha bildirishnoma yo'q.")).toBeInTheDocument();
 });
+
+test('a Full Stack defense request is labelled in uz and ru', async () => {
+  const fs = { ...NOTE, id: 9, type: 'fullstack_defense', title: 'Ali Valiyev', body: null };
+  mockRequest.mockImplementation((url, method) => Promise.resolve(method === 'POST' ? { unread_count: 0 } : { items: [fs], unread_count: 1 }));
+  localStorage.setItem('lang', 'uz');
+  const { unmount } = render(<TeacherNotifications />);
+  expect(await screen.findByText("Full Stack himoyasiga so'rov: Ali Valiyev")).toBeInTheDocument();
+  unmount();
+  localStorage.setItem('lang', 'ru');
+  render(<TeacherNotifications />);
+  expect(await screen.findByText('Запрос на защиту Full Stack: Ali Valiyev')).toBeInTheDocument();
+  localStorage.removeItem('lang');
+});

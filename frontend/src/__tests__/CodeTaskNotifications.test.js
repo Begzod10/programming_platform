@@ -27,3 +27,22 @@ test('returned: carries the teacher feedback', () => {
     expect(present(n, true).heading).toBe('Задание возвращено');
     expect(present(n, false).text).toContain('Funksiyaga ajrating');
 });
+
+test('fullstack_result: bilingual heading and passed/failed body', () => {
+  const ok = note({ type: 'fullstack_result', title: 'Full Stack', extra: 'passed' });
+  const bad = note({ type: 'fullstack_result', title: 'Full Stack', extra: 'failed' });
+  expect(present(ok, false).heading).toBe('Full Stack himoyasi');
+  expect(present(ok, true).heading).toBe('Защита Full Stack');
+  expect(present(ok, false).text).toBe("Himoyadan o'tdingiz — sertifikat berildi");
+  expect(present(ok, true).text).toBe('Вы прошли защиту — сертификат выдан');
+  expect(present(bad, false).text).toBe("Himoya o'tmadi — o'qituvchi izohini ko'ring");
+  expect(present(bad, true).text).toBe('Защита не пройдена — смотрите комментарий учителя');
+});
+
+test('fullstack_defense: bilingual heading naming the student', () => {
+  const n = note({ type: 'fullstack_defense', title: 'Ali Valiyev' });
+  expect(present(n, false).heading).toBe('Full Stack himoyasi');
+  expect(present(n, true).heading).toBe('Защита Full Stack');
+  expect(present(n, false).text).toBe("Full Stack himoyasiga so'rov: Ali Valiyev");
+  expect(present(n, true).text).toBe('Запрос на защиту Full Stack: Ali Valiyev');
+});

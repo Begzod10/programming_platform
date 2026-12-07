@@ -1,0 +1,171 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { API_URL, useHttp, headers } from '../../api/search/base';
+import { useTranslation } from '../../i18n/useTranslation';
+import './FullStackRoadmap.css';
+
+const fmtDate = (v, ru) => {
+    if (!v) return '';
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(ru ? 'ru-RU' : 'uz-UZ');
+};
+
+const isHttp = (u) => /^https?:\/\//i.test(u || '');
+
+const RequirementRow = ({ r, ru }) => {
+    const [open, setOpen] = useState(false);
+    const title = ru ? r.title_ru : r.title_uz;
+    const icon = r.locked ? '🔒' : r.done ? '✅' : '⬜';
+    const evidence = r.evidence || [];
+    return (
+        <li className={`fsr-row${r.locked ? ' fsr-locked' : ''}`}>
+            <div className="fsr-row-main">
+                <span className="fsr-ico" aria-hidden="true">{icon}</span>
+                <span className="fsr-title">{title}</span>
+                <span className="fsr-progress">
+                    {r.locked ? (ru ? 'скоро' : 'tez orada') : r.progress}
+                </span>
+                {!r.locked && evidence.length > 0 && (
+                    <button type="button" className="fsr-evidence-btn" aria-expanded={open}
+                        onClick={() => setOpen(o => !o)}>
+                        {open ? '▾' : '▸'} {ru ? 'доказательства' : 'isbot'}
+                    </button>
+                )}
+            </div>
+            {open && (
+                <ul className="fsr-evidence">
+                    {evidence.map((e, i) => (
+                        <li key={i}>
+                            {isHttp(e.github_url)
+                                ? <a href={e.github_url} target="_blank" rel="noopener noreferrer">{e.task_title || e.project_title}</a>
+                                : <span>{e.task_title || e.project_title}</span>}
+                            {e.task_title && e.project_title && <span className="fsr-muted"> · {e.project_title}</span>}
+                            {e.stack && <span className="fsr-muted"> · {e.stack}</span>}
+                            {e.ai_score != null && <span className="fsr-muted"> · {e.ai_score}</span>}
+                            {e.grade && <span className="fsr-muted"> · {e.grade}</span>}
+                            {e.date && <span className="fsr-muted"> · {fmtDate(e.date, ru)}</span>}
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </li>
+    );
+};
+
+const FullStackRoadmap = () => {
+    const { request } = useHttp();
+    const { lang } = useTranslation();
+    const ru = lang === 'ru';
+    const [data, setData] = useState(null);
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+
+    const load = useCallback(async () => {
+        const res = await request(`${API_URL}v1/fullstack/me`, 'GET', null, headers());
+        setData(res);
+    }, [request]);
+
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const res = await request(`${API_URL}v1/fullstack/me`, 'GET', null, headers());
+                if (!cancelled) setData(res);
+            } catch {
+                if (!cancelled) setError(ru ? 'Не удалось загрузить дорожную карту.' : "Yo'l xaritasini yuklab bo'lmadi.");
+            }
+        })();
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    const requestDefense = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            await request(`${API_URL}v1/fullstack/defense`, 'POST', JSON.stringify({}), headers());
+        } catch {
+            setError(ru ? 'Не удалось отправить запрос. Попробуйте ещё раз.' : "So'rovni yuborib bo'lmadi. Qayta urinib ko'ring.");
+        }
+        try {
+            await load();
+        } catch { /* keep the previous state */ }
+        setBusy(false);
+    };
+
+    if (!data) {
+        return error ? <div className="fsr fsr-error" role="alert">{error}</div> : null;
+    }
+
+    const reqs = data.requirements || [];
+    const active = reqs.filter(r => !r.locked);
+    const done = active.filter(r => r.done).length;
+    const notDone = active.length - done;
+    const lockedCount = reqs.length - active.length;
+    const cert = data.certificate;
+    const failed = data.open_defense ? null : data.last_failed;
+
+    return (
+        <section className="fsr">
+            <div className="fsr-head">
+                <h3>🏆 {ru ? 'Сертификат Full Stack' : 'Full Stack sertifikati'}</h3>
+                <span className="fsr-count">
+                    <span>{done} / {active.length}</span> {ru ? 'активных требований' : 'faol talab'}
+                </span>
+            </div>
+
+            {cert && (
+                <a className={`fsr-cert${cert.revoked ? ' fsr-cert-revoked' : ''}`} href={`/verify/${cert.code}`}>
+                    🎓 {ru ? 'Сертификат' : 'Sertifikat'} {cert.code}
+                    {cert.revoked ? (ru ? ' (отозван)' : ' (bekor qilingan)') : ''}
+                </a>
+            )}
+
+            <ul className="fsr-list">
+                {reqs.map(r => <RequirementRow key={r.key} r={r} ru={ru} />)}
+            </ul>
+
+            {failed && (
+                <div className="fsr-failed">
+                    <strong>{ru ? 'Последняя защита не пройдена' : "Oxirgi himoya o'tmadi"}</strong>
+                    {failed.teacher_note && <p>{failed.teacher_note}</p>}
+                    {data.retry_after && (
+                        <p className="fsr-muted">
+                            {ru ? 'Повторить можно с ' : "Qayta so'rash mumkin: "}{fmtDate(data.retry_after, ru)}
+                        </p>
+                    )}
+                </div>
+            )}
+
+            {!cert && (
+                <div className="fsr-action">
+                    {data.open_defense ? (
+                        <button type="button" className="fsr-btn" disabled>
+                            {ru ? 'Защита ожидается' : 'Himoya kutilmoqda'}
+                        </button>
+                    ) : (
+                        <>
+                            <button type="button" className="fsr-btn"
+                                disabled={!data.can_request || !!data.retry_after || busy} onClick={requestDefense}>
+                                {ru ? 'Запросить защиту' : "Himoyaga so'rash"}
+                            </button>
+                            {data.retry_after ? (
+                                <span className="fsr-muted">
+                                    {ru ? 'Повторно: ' : "Qayta so'rash: "}{fmtDate(data.retry_after, ru)}
+                                </span>
+                            ) : !data.can_request && (
+                                <span className="fsr-muted">
+                                    {ru
+                                        ? `${notDone} требований не выполнено, ${lockedCount} требований ещё не добавлено`
+                                        : `${notDone} talab bajarilmagan, ${lockedCount} talab hali qo'shilmagan`}
+                                </span>
+                            )}
+                        </>
+                    )}
+                </div>
+            )}
+            {error && <div className="fsr-error" role="alert">{error}</div>}
+        </section>
+    );
+};
+
+export default FullStackRoadmap;

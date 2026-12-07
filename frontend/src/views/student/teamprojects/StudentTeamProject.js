@@ -4,6 +4,7 @@ import { useSessionSocket } from '../../../hooks/useSessionSocket';
 import AppHeader from '../../../components/appheader/AppHeader';
 import { Users2, Crown, Link2, Upload, Clock, Rocket, ExternalLink, Download } from 'lucide-react';
 import { useTranslation } from '../../../i18n/useTranslation';
+import FullStackRoadmap from '../../../components/fullstack/FullStackRoadmap';
 import { pickLang, pickLangList } from '../../../utils/pickLang';
 import TeamProjectHistory from './TeamProjectHistory';
 import TeamContractCard from './TeamContractCard';
@@ -595,6 +596,8 @@ const StudentTeamProject = () => {
                     onSubmit={items => submitRatings(team, items)}
                 />
             )}
+
+            <FullStackRoadmap />
             </div>
         </div>
     );

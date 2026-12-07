@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import './TeacherNotifications.css';
 import { API_URL, useHttp, headers } from '../../../api/search/base';
 import { subscribeNotifications } from '../../../api/notificationsSocket';
+import { useTranslation } from '../../../i18n/useTranslation';
 
 const POLL_MS = 30000;
 
@@ -14,10 +15,16 @@ const ago = (iso) => {
     return new Date(iso).toLocaleDateString('uz-UZ', { day: '2-digit', month: '2-digit' });
 };
 
+/* Full Stack defense requests arrive with the bare student name as the title; label them explicitly. */
+export const teacherText = (n, ru) => n.type === 'fullstack_defense'
+    ? { title: ru ? `Запрос на защиту Full Stack: ${n.title}` : `Full Stack himoyasiga so'rov: ${n.title}`, body: null }
+    : { title: n.title, body: n.body };
+
 /** The teacher's notifications (e.g. "a student's code check needs you"): live over the shared socket. */
 export default function TeacherNotifications() {
     const { request } = useHttp();
     const navigate = useNavigate();
+    const ru = useTranslation().lang === 'ru';
     const [items, setItems] = useState(null);
     const [error, setError] = useState(false);
 
@@ -61,18 +68,21 @@ export default function TeacherNotifications() {
             {items === null && <p>Yuklanmoqda…</p>}
             {items && items.length === 0 && !error && <p className="tn-empty">Hozircha bildirishnoma yo'q.</p>}
             <ul className="tn-list">
-                {(items || []).map((n) => (
+                {(items || []).map((n) => {
+                    const t = teacherText(n, ru);
+                    return (
                     <li key={n.id}>
                         <button className={`tn-item ${n.is_read ? '' : 'tn-item--unread'}`} onClick={() => open(n)}>
                             <span className="tn-ico" aria-hidden="true">{n.icon && n.icon.length <= 4 ? n.icon : '🔔'}</span>
                             <span className="tn-main">
-                                <span className="tn-title">{n.title}</span>
-                                {n.body && <span className="tn-body">{n.body}</span>}
+                                <span className="tn-title">{t.title}</span>
+                                {t.body && <span className="tn-body">{t.body}</span>}
                             </span>
                             <span className="tn-time">{ago(n.created_at)}</span>
                         </button>
                     </li>
-                ))}
+                    );
+                })}
             </ul>
         </div>
     );

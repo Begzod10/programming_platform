@@ -155,6 +155,22 @@ async def notify_certificate_earned(db: AsyncSession, student_id: int, course_ti
     )
 
 
+async def notify_fullstack_defense_requested(db: AsyncSession, teacher_id: int, student_name: str) -> Optional[Notification]:
+    return await _emit(
+        db, teacher_id, type="fullstack_defense", tone="wait", title=(student_name or "Talaba"),
+        body="Full Stack himoyasiga so'rov",
+        link="/teacher/team-projects",
+    )
+
+
+async def notify_fullstack_decided(db: AsyncSession, student_id: int, passed: bool) -> Optional[Notification]:
+    return await _emit(
+        db, student_id, type="fullstack_result", tone=("cert" if passed else "bad"),
+        title="Full Stack", extra=("passed" if passed else "failed"),
+        link="/student/team-projects",
+    )
+
+
 async def notify_games_unlocked(db: AsyncSession, student_id: int) -> Optional[Notification]:
     """Fired when a student meets the daily quota and the leisure sections
     unlock — rendered as the celebratory "Games Unlocked 🎮" toast."""

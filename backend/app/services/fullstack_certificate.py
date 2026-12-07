@@ -1,0 +1,259 @@
+"""Full Stack certificate: requirement engine.
+
+Every requirement is computed from the student's team-project work; nothing is
+stored. While any requirement is `locked` (its check does not exist yet) a
+defense request is refused.
+"""
+import json
+import secrets
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Awaitable, Callable, Optional
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.course import Course
+from app.models.project import Project
+from app.models.team_project import (
+    TaskStatus, TeamProjectPeerRating, TeamProjectTask, TeamProjectTeam, TeamStatus,
+)
+from app.services.achievement_service import check_course_completion
+from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_title
+
+MIN_LEVEL = "Advanced"
+MIN_TASK_SCORE = 85
+MIN_PROJECTS_PER_LAYER = 2
+MIN_STACKS = 2
+MIN_PEER_AVG = 4.0
+MIN_PEER_RATINGS = 4
+RETRY_DAYS = 14
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 10
+BASE_COURSES = ("HTML CSS", "Javascript", "SQL va PostgreSQL Asoslari", "Git va GitHub")
+
+_FRONTEND_AREAS = {"html_css", "css_frameworks", "javascript", "typescript", "react"}
+_BACKEND_AREAS = {"flask", "django", "fastapi", "node", "python", "sql"}
+_FRONTEND_EXT = (".html", ".css", ".js")
+_FRONTEND_DIRS = ("static/", "templates/", "public/", "frontend/")
+_BACKEND_DIRS = ("server/", "backend/")
+
+
+def task_layer(contract: dict) -> Optional[str]:
+    """'frontend' | 'backend' | 'bot' | None, from skill_area, then files."""
+    area = (contract or {}).get("skill_area")
+    if area in _FRONTEND_AREAS:
+        return "frontend"
+    if area in _BACKEND_AREAS:
+        return "backend"
+    if area == "aiogram":
+        return "bot"
+    files = [str(f) for f in ((contract or {}).get("files") or [])]
+    if any(f.endswith(".py") or f.startswith(_BACKEND_DIRS) for f in files):
+        return "backend"
+    if any(f.endswith(_FRONTEND_EXT) or f.startswith(_FRONTEND_DIRS) for f in files):
+        return "frontend"
+    return None
+
+
+@dataclass
+class RequirementResult:
+    done: bool
+    progress: str
+    evidence: list
+
+
+@dataclass
+class Requirement:
+    key: str
+    title_uz: str
+    title_ru: str
+    locked: bool
+    check: Optional[Callable[[AsyncSession, int], Awaitable[RequirementResult]]]
+
+
+def _iso(dt) -> Optional[str]:
+    return dt.isoformat() if dt else None
+
+
+def _contract(task: TeamProjectTask) -> dict:
+    try:
+        data = json.loads(task.interface_contract_json or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _evidence(task, team, project) -> dict:
+    return {
+        "project_title": team.project_title,
+        "task_title": task.title,
+        "stack": team.tech_stack,
+        "ai_score": task.ai_score,
+        "grade": project.grade if project else None,
+        "github_url": project.github_url if project else None,
+        "date": _iso(task.reviewed_at or team.submitted_at or task.updated_at),
+    }
+
+
+async def _qualifying(db, student_id, layer):
+    """[(task, team, final_project)] of approved Advanced work of this student."""
+    rows = (await db.execute(
+        select(TeamProjectTask, TeamProjectTeam, Project)
+        .join(TeamProjectTeam, TeamProjectTask.team_id == TeamProjectTeam.id)
+        .join(Project, TeamProjectTeam.final_project_id == Project.id)
+        .where(
+            TeamProjectTask.assigned_student_id == student_id,
+            TeamProjectTask.status == TaskStatus.approved,
+            TeamProjectTask.required_level == MIN_LEVEL,
+            TeamProjectTask.ai_score >= MIN_TASK_SCORE,
+            TeamProjectTeam.status == TeamStatus.reviewed,
+            Project.status == "Approved",
+        )
+        .order_by(TeamProjectTask.id)
+    )).all()
+    return [(t, team, p) for t, team, p in rows if task_layer(_contract(t)) == layer]
+
+
+async def qualifying_tasks(db: AsyncSession, student_id: int, layer: str):
+    return [(t, team) for t, team, _ in await _qualifying(db, student_id, layer)]
+
+
+async def _layer_check(db, student_id, layer) -> RequirementResult:
+    rows = await _qualifying(db, student_id, layer)
+    seen, evidence = set(), []
+    for t, team, p in rows:
+        if team.id in seen:
+            continue
+        seen.add(team.id)
+        evidence.append(_evidence(t, team, p))
+    n = len(evidence)
+    return RequirementResult(n >= MIN_PROJECTS_PER_LAYER, f"{n}/{MIN_PROJECTS_PER_LAYER}", evidence)
+
+
+async def _check_frontend(db, student_id):
+    return await _layer_check(db, student_id, "frontend")
+
+
+async def _check_backend(db, student_id):
+    return await _layer_check(db, student_id, "backend")
+
+
+async def _check_integrator(db, student_id):
+    rows = (await db.execute(
+        select(TeamProjectTeam, Project)
+        .join(Project, TeamProjectTeam.final_project_id == Project.id)
+        .where(
+            TeamProjectTeam.lead_student_id == student_id,
+            TeamProjectTeam.status == TeamStatus.reviewed,
+            Project.status == "Approved",
+            Project.grade == "A",
+        )
+        .order_by(TeamProjectTeam.id)
+    )).all()
+    evidence = [{
+        "project_title": team.project_title, "task_title": None, "stack": team.tech_stack,
+        "ai_score": None, "grade": p.grade, "github_url": p.github_url,
+        "date": _iso(team.submitted_at),
+    } for team, p in rows]
+    return RequirementResult(bool(rows), f"{min(len(rows), 1)}/1", evidence)
+
+
+async def _check_stacks(db, student_id):
+    stacks, evidence = [], []
+    for t, team, p in await _qualifying(db, student_id, "backend"):
+        key = team.tech_stack
+        if not key or key == "aiogram" or key in stacks:
+            continue
+        stacks.append(key)
+        evidence.append(_evidence(t, team, p))
+    labels = [TECH_STACKS_BY_KEY.get(k, {}).get("backend", k) for k in stacks]
+    return RequirementResult(len(stacks) >= MIN_STACKS, ", ".join(labels) or "0", evidence)
+
+
+async def _check_peers(db, student_id):
+    row = (await db.execute(
+        select(func.count(TeamProjectPeerRating.id), func.avg(TeamProjectPeerRating.score))
+        .join(TeamProjectTeam, TeamProjectPeerRating.team_id == TeamProjectTeam.id)
+        .where(
+            TeamProjectPeerRating.rated_student_id == student_id,
+            TeamProjectTeam.status.in_([TeamStatus.submitted, TeamStatus.reviewed]),
+        )
+    )).one()
+    count, avg = row[0] or 0, float(row[1] or 0)
+    if not count:
+        return RequirementResult(False, "0", [])
+    shown = Decimal(str(round(avg, 6))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)  # 4.25 -> 4.3
+    return RequirementResult(count >= MIN_PEER_RATINGS and avg >= MIN_PEER_AVG, f"{shown} ({count})", [])
+
+
+async def _check_courses(db, student_id):
+    wanted = {normalize_title(t) for t in BASE_COURSES}
+    courses = [c for c in (await db.execute(select(Course))).scalars()
+               if normalize_title(c.title) in wanted]
+    ids = {normalize_title(c.title): c.id for c in courses}
+    done = 0
+    for title in BASE_COURSES:
+        cid = ids.get(normalize_title(title))
+        if cid is not None and await check_course_completion(db, student_id, cid):
+            done += 1
+    return RequirementResult(done == len(BASE_COURSES), f"{done}/{len(BASE_COURSES)}", [])
+
+
+_LOCKED = [
+    ("react_ts", "React + TypeScript", "React + TypeScript"),
+    ("css_framework", "CSS freymvork (Tailwind/Bootstrap/SASS)", "CSS-фреймворк (Tailwind/Bootstrap/SASS)"),
+    ("tests", "Testlar", "Тесты"),
+    ("db_design", "Ma'lumotlar bazasi dizayni va migratsiyalar", "Дизайн базы данных и миграции"),
+    ("docker_ci", "Docker + CI", "Docker + CI"),
+    ("openapi", "OpenAPI / Postman", "OpenAPI / Postman"),
+    ("ai", "AI integratsiya", "Интеграция AI"),
+    ("userbot", "Telegram userbot", "Telegram userbot"),
+    ("git_workflow", "Git workflow (PR / code review)", "Git workflow (PR / code review)"),
+]
+
+REQUIREMENTS: list[Requirement] = [
+    Requirement("frontend", "Frontend: 2 ta Advanced loyiha (85+)", "Frontend: 2 проекта Advanced (85+)", False, _check_frontend),
+    Requirement("backend", "Backend: 2 ta Advanced loyiha (85+)", "Backend: 2 проекта Advanced (85+)", False, _check_backend),
+    Requirement("integrator", "Integrator (lead) va A baho", "Интегратор (лид) с оценкой A", False, _check_integrator),
+    Requirement("stacks", "Kamida 2 xil backend stek", "Минимум 2 разных backend-стека", False, _check_stacks),
+    Requirement("peers", "Jamoadoshlar bahosi 4.0+ (kamida 4 ta)", "Оценка команды 4.0+ (минимум 4)", False, _check_peers),
+    Requirement("courses", "Asosiy kurslar tugatilgan", "Базовые курсы завершены", False, _check_courses),
+] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
+
+
+async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
+    out = []
+    for req in REQUIREMENTS:  # read at call time so tests can patch it
+        if req.locked or req.check is None:
+            res = RequirementResult(False, "", [])
+        else:
+            res = await req.check(db, student_id)
+        out.append({
+            "key": req.key, "title_uz": req.title_uz, "title_ru": req.title_ru,
+            "locked": req.locked, "done": bool(res.done) and not req.locked,
+            "progress": res.progress, "evidence": res.evidence,
+        })
+    return out
+
+
+def can_request(reqs: list[dict]) -> bool:
+    return all(r["done"] and not r["locked"] for r in reqs)
+
+
+async def own_teacher_id(db: AsyncSession, student_id: int) -> Optional[int]:
+    """Teacher of the team project the student joined most recently."""
+    from app.models.team_project import TeamProject, TeamProjectMember
+    row = (await db.execute(
+        select(TeamProject.teacher_id)
+        .join(TeamProjectTeam, TeamProjectTeam.team_project_id == TeamProject.id)
+        .join(TeamProjectMember, TeamProjectMember.team_id == TeamProjectTeam.id)
+        .where(TeamProjectMember.student_id == student_id)
+        .order_by(TeamProjectTeam.created_at.desc(), TeamProjectTeam.id.desc())
+        .limit(1)
+    )).first()
+    return row[0] if row else None
+
+
+def generate_code() -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))

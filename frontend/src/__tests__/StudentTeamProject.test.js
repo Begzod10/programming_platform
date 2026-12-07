@@ -29,6 +29,8 @@ jest.mock('../hooks/useSessionSocket', () => ({
   useSessionSocket: () => {},
 }));
 
+jest.mock('../components/fullstack/FullStackRoadmap', () => () => null);
+
 import StudentTeamProject from '../views/student/teamprojects/StudentTeamProject';
 
 const baseMember = (overrides = {}) => ({

@@ -51,6 +51,12 @@ class PublicTeamProject(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class PublicFullStackCertificate(BaseModel):
+    """Active (non-revoked) Full Stack certificate: only the verify code and date."""
+    code: str
+    issued_at: datetime
+
+
 class PublicProfile(BaseModel):
     """Sanitized shape rendered at /u/<username>.
 
@@ -70,5 +76,6 @@ class PublicProfile(BaseModel):
     certificates: List[PublicCertificate] = []
     achievements: List[PublicAchievement] = []
     team_projects: List[PublicTeamProject] = []
+    fullstack_certificate: Optional[PublicFullStackCertificate] = None
 
     model_config = ConfigDict(from_attributes=True)

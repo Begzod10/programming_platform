@@ -28,3 +28,4 @@ def certificate():
 
 def certificate():
     return None
+from app.models.fullstack import FullStackDefense, FullStackCertificate
