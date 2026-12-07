@@ -475,15 +475,18 @@ async def my_team_projects(
         if team is None:
             continue
         my_team = _team_read(team)
-        if team.status == TeamStatus.submitted and team.final_project_id:
+        if team.status in (TeamStatus.submitted, TeamStatus.reviewed) and team.final_project_id:
             final = (await db.execute(
-                select(Project.status, Project.reviewed_at, Project.instructor_feedback)
+                select(Project.status, Project.reviewed_at, Project.instructor_feedback,
+                       Project.points_earned)
                 .where(Project.id == team.final_project_id)
             )).one_or_none()
-            if final is not None and final.status == "Rejected" and final.reviewed_at is None:
+            if final is not None and final.status == "Rejected":
                 # Same condition finalize_team accepts a second finalize on.
                 my_team.can_refinalize = True
                 my_team.final_feedback = final.instructor_feedback
+                if final.reviewed_at is not None:
+                    my_team.final_score = final.points_earned or 0
         out.append(MyTeamProjectRead(
             team_project=_team_project_read_for_student(tp, team.id),
             my_team=my_team,
@@ -1251,6 +1254,14 @@ async def settle_team_points(db: AsyncSession, team: TeamProjectTeam) -> bool:
     grace_over = submitted_at is None or utcnow() - submitted_at >= TEAM_BONUS_RATING_GRACE
     include_bonus = grace_over or await peer_ratings_complete(db, team.id, member_ids)
 
+    if project.status == "Rejected":
+        # A rejected final (graded or not) does not close the team: the lead
+        # may fix the repo and finalize again (finalize_team's can_retry).
+        # Approved tasks keep their piece points (idempotent ledger keys);
+        # award_points pays no lead/team bonus for a rejected final.
+        result = await award_points(db, team, include_team_bonus=False)
+        return bool(result["awarded"])
+
     first_time = team.status != TeamStatus.reviewed
     result = await award_points(db, team, include_team_bonus=include_bonus)
     bonus_paid = any(k.startswith("team_bonus:") for k in result["awarded"])
@@ -1296,18 +1307,21 @@ async def finalize_team(
     # Without this, calling finalize twice (double-click, retry after a slow
     # response) creates a second Project row and silently overwrites
     # final_project_id — found while reviewing this endpoint, not reported.
-    # One exception: the final Project came back Rejected WITHOUT a review
-    # (private/empty repo, unreadable link — project_service.submit_project's
-    # 400 path). Nothing would ever grade it, so the lead may finalize again
-    # with a fixed link; the same Project row is reused, never a second one.
+    # One exception: the final Project came back Rejected — either WITHOUT a
+    # review (private/empty repo, unreadable link — project_service.
+    # submit_project's 400 path) or graded below 75. The lead may finalize
+    # again with a fixed repo; the same Project row is reused (never a second
+    # one) and its old grade is cleared so the AI reviews it again.
+    # "reviewed" is accepted too: before this fix settle_team_points closed a
+    # team on a graded rejection, so older rows are stuck there.
     existing_final = None
     if team.final_project_id:
         existing_final = (await db.execute(
             select(Project).where(Project.id == team.final_project_id)
         )).scalar_one_or_none()
     can_retry = (
-        team.status == TeamStatus.submitted and existing_final is not None
-        and existing_final.reviewed_at is None and existing_final.status == "Rejected"
+        team.status in (TeamStatus.submitted, TeamStatus.reviewed)
+        and existing_final is not None and existing_final.status == "Rejected"
     )
     if team.status in (TeamStatus.submitted, TeamStatus.reviewed) and not can_retry:
         raise HTTPException(status_code=409, detail="Jamoa allaqachon yakunlangan")
@@ -1340,6 +1354,16 @@ async def finalize_team(
         if body.description:
             project.description = body.description
         project.instructor_feedback = None
+        # A graded rejection: clear the old grade, or submit_project and the
+        # AI review both skip an already-reviewed project. Team finals never
+        # carry the ordinary project award (ai_review_service), so there are
+        # no points to revoke here.
+        project.reviewed_at = None
+        project.grade = None
+        project.points_earned = 0
+        project.ai_strengths = None
+        project.ai_improvements = None
+        project.ai_bugs = None
         await db.commit()
     else:
         project = await project_service.create_project(student.id, ProjectCreate(

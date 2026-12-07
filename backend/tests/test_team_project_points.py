@@ -116,6 +116,7 @@ async def _build_points_fixture(async_client, db_session, student_count: int) ->
         "team": team, "tasks": tasks, "project": project,
         "student_ids": student_ids, "usernames": usernames,
         "lead_id": student_ids[0], "teacher_id": teacher_id,
+        "teacher_username": teacher_uname,
     }
 
 

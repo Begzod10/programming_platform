@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.project import Project
+from app.models.team_project import TeamProjectTeam
 from app.services.github_repo_service import (
     fetch_github_snapshot,
     fetch_zip_snapshot,
@@ -81,6 +82,15 @@ class _SkipReview(Exception):
         self.http_status = http_status
         self.detail = detail
         super().__init__(detail)
+
+
+async def is_team_final_project(db: AsyncSession, project_id: int) -> bool:
+    """True when this Project is a team project's final submission. Those are
+    paid through team_project_points_service, never with the ordinary project
+    award, so nothing may add or revoke project.points_earned for them."""
+    return (await db.execute(
+        select(TeamProjectTeam.id).where(TeamProjectTeam.final_project_id == project_id).limit(1)
+    )).scalar_one_or_none() is not None
 
 
 async def run_ai_review_for_project(
@@ -313,12 +323,17 @@ async def run_ai_review_for_project(
     # lifetime_points — reversing only total_points would leave lifetime_points
     # (and the leaderboard, which mirrors it) permanently inflated by old_points
     # on every re-review cycle.
-    if old_points > 0 and old_status == "Approved":
+    # A team project's final Project belongs to the lead, but the team is paid
+    # through team_project_points_service (piece points, lead bonus, team
+    # bonus). The ordinary project award on top of that paid the lead twice,
+    # so team finals neither get it nor have it revoked on re-review.
+    is_team_final = await is_team_final_project(db, project.id)
+    if not is_team_final and old_points > 0 and old_status == "Approved":
         await ranking_service.revoke_earned_points(
             project.student_id, old_points)
     # Only award points for passing projects (≥75). Rejected submissions
     # should not accumulate points — the student must fix and resubmit.
-    if new_points > 0 and new_points >= 75:
+    if not is_team_final and new_points > 0 and new_points >= 75:
         await ranking_service.add_points_to_student(
             project.student_id, new_points)
 

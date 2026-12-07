@@ -177,7 +177,7 @@ async def award_points(db: AsyncSession, team: TeamProjectTeam, *, include_team_
         )).scalar_one_or_none()
 
     team_bonus_earned = bool(
-        final_project and final_project.grade
+        final_project and final_project.status != "Rejected" and final_project.grade
         and _GRADE_ORDER.get(final_project.grade, 99) <= _GRADE_ORDER["B"]
     )
 
