@@ -67,6 +67,29 @@ test('approve sends all four checks true', async () => {
   }));
 });
 
+const LABELS = ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility'];
+
+test('all four ticked: Rad etish is disabled and does not post', async () => {
+  render(<FullStackDefenses />);
+  await screen.findByText('Aziz Aliyev');
+  LABELS.forEach(l => fireEvent.click(screen.getByLabelText(l)));
+  const btn = screen.getByRole('button', { name: 'Rad etish' });
+  expect(btn).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Izoh'), { target: { value: 'x' } });
+  fireEvent.click(btn);
+  expect(posts()).toHaveLength(0);
+});
+
+test('one unticked: Tasdiqlash is disabled', async () => {
+  render(<FullStackDefenses />);
+  await screen.findByText('Aziz Aliyev');
+  LABELS.slice(0, 3).forEach(l => fireEvent.click(screen.getByLabelText(l)));
+  const btn = screen.getByRole('button', { name: 'Tasdiqlash' });
+  expect(btn).toBeDisabled();
+  fireEvent.click(btn);
+  expect(posts()).toHaveLength(0);
+});
+
 test('reject without note shows error and does not post', async () => {
   render(<FullStackDefenses />);
   await screen.findByText('Aziz Aliyev');

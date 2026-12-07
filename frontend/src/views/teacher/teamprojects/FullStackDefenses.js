@@ -24,7 +24,14 @@ const DefenseCard = ({ d, ru, onDecide }) => {
     const [busy, setBusy] = useState(false);
     const rf = d.random_file;
 
+    const allTicked = CHECKS.every(([key]) => checks[key]);
+
     const submit = async (approve) => {
+        if (approve && !allTicked) return;
+        if (!approve && allTicked) {
+            setError(ru ? 'Для отказа отметьте хотя бы одну проверку как не пройденную' : "Rad etish uchun kamida bitta tekshiruvni o'tmadi deb belgilang");
+            return;
+        }
         if (!approve && !note.trim()) {
             setError(ru ? 'Укажите причину отказа в заметке.' : "Rad etish uchun izoh yozing.");
             return;
@@ -81,12 +88,17 @@ const DefenseCard = ({ d, ru, onDecide }) => {
                 {ru ? 'Заметка' : 'Izoh'}
                 <textarea style={{ display: 'block', width: '100%' }} value={note} onChange={e => setNote(e.target.value)} />
             </label>
+            {allTicked && (
+                <p className="ttp-muted">
+                    {ru ? 'Для отказа отметьте хотя бы одну проверку как не пройденную' : "Rad etish uchun kamida bitta tekshiruvni o'tmadi deb belgilang"}
+                </p>
+            )}
             {error && <p className="ttp-error" role="alert">{error}</p>}
             <div style={{ marginTop: 8 }}>
-                <button type="button" className="ttp-btn ttp-btn--primary" disabled={busy} onClick={() => submit(true)}>
+                <button type="button" className="ttp-btn ttp-btn--primary" disabled={busy || !allTicked} onClick={() => submit(true)}>
                     {ru ? 'Подтвердить' : 'Tasdiqlash'}
                 </button>{' '}
-                <button type="button" className="ttp-btn ttp-btn--ghost" disabled={busy} onClick={() => submit(false)}>
+                <button type="button" className="ttp-btn ttp-btn--ghost" disabled={busy || allTicked} onClick={() => submit(false)}>
                     {ru ? 'Отклонить' : 'Rad etish'}
                 </button>
             </div>
