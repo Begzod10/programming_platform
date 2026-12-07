@@ -90,6 +90,20 @@ export function present(n, ru) {
                           : `Jarima yechilmadi, seriya saqlandi (${n.extra} kun).`)
                     : (ru ? 'Штраф не списан.' : 'Jarima yechilmadi.'),
             };
+        case 'fullstack_defense':
+        case 'fullstack_result': {
+            const passed = n.extra === 'passed';
+            const isResult = n.type === 'fullstack_result';
+            return {
+                icon: GraduationCap, tone: n.tone || (isResult && passed ? 'cert' : 'wait'),
+                heading: ru ? 'Защита Full Stack' : 'Full Stack himoyasi',
+                text: !isResult
+                    ? (ru ? `Запрос на защиту Full Stack: ${title}` : `Full Stack himoyasiga so'rov: ${title}`)
+                    : passed
+                        ? (ru ? 'Вы прошли защиту — сертификат выдан' : "Himoyadan o'tdingiz — sertifikat berildi")
+                        : (ru ? 'Защита не пройдена — смотрите комментарий учителя' : "Himoya o'tmadi — o'qituvchi izohini ko'ring"),
+            };
+        }
         default:
             return { icon: Bell, tone: n.tone || 'ok', heading: title, text: n.body || '' };
     }

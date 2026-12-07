@@ -204,3 +204,16 @@ async def test_defense_request_integrity_error_maps_to_409(async_client, db_sess
 
     monkeypatch.setattr(ep, "_defenses", blind)  # skip the pre-check; the index must stop it
     assert (await async_client.post(f"{BASE}/defense", headers=sh)).status_code == 409
+
+
+async def test_certificate_evidence_excludes_locked_items(async_client, db_session, all_done, monkeypatch):
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_lk")
+    locked = fc.Requirement("react_ts", "React + TypeScript", "React + TypeScript", True, None)
+    monkeypatch.setattr(fc, "REQUIREMENTS", list(fc.REQUIREMENTS) + [locked])
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide",
+                                headers=th, json={"decision": "approve", "checks": ALL_OK})
+    assert r.status_code == 200, r.text
+    cert = (await db_session.execute(
+        select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).scalar_one()
+    ev = json.loads(cert.evidence_json)
+    assert len(ev) == 6 and "react_ts" not in [e["key"] for e in ev]

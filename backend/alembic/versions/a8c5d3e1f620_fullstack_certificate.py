@@ -39,6 +39,7 @@ def upgrade() -> None:
         op.create_index(
             "uq_fullstack_defenses_one_open", "fullstack_defenses", ["student_id"],
             unique=True, postgresql_where=sa.text("status = 'requested'"),
+            sqlite_where=sa.text("status = 'requested'"),
         )
 
     if "fullstack_certificates" not in existing:

@@ -158,6 +158,7 @@ async def notify_certificate_earned(db: AsyncSession, student_id: int, course_ti
 async def notify_fullstack_defense_requested(db: AsyncSession, teacher_id: int, student_name: str) -> Optional[Notification]:
     return await _emit(
         db, teacher_id, type="fullstack_defense", tone="wait", title=(student_name or "Talaba"),
+        body="Full Stack himoyasiga so'rov",
         link="/teacher/team-projects",
     )
 

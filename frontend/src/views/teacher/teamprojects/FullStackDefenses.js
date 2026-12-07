@@ -60,7 +60,7 @@ const DefenseCard = ({ d, ru, onDecide }) => {
                         <span>{ru ? (r.title_ru || r.title_uz) : r.title_uz}</span>
                         {r.progress && <span className="ttp-muted"> · {r.progress}</span>}
                         {(r.evidence || []).map((e, j) => (
-                            <span key={j} className="ttp-muted"> · {e.github_url
+                            <span key={j} className="ttp-muted"> · {/^https?:\/\//i.test(e.github_url || '')
                                 ? <a href={e.github_url} target="_blank" rel="noopener noreferrer">{e.task_title || e.project_title}</a>
                                 : (e.task_title || e.project_title)}</span>
                         ))}
@@ -71,7 +71,7 @@ const DefenseCard = ({ d, ru, onDecide }) => {
                 <p>
                     {ru ? 'Случайный файл: ' : 'Tasodifiy fayl: '}
                     <code>{rf.path}</code>{' '}
-                    {rf.repo_url && (
+                    {/^https?:\/\//i.test(rf.repo_url || '') && (
                         <a href={rf.repo_url} target="_blank" rel="noopener noreferrer">{rf.task_title || rf.repo_url}</a>
                     )}
                 </p>

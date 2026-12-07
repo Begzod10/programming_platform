@@ -9,6 +9,8 @@ const fmtDate = (v, ru) => {
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(ru ? 'ru-RU' : 'uz-UZ');
 };
 
+const isHttp = (u) => /^https?:\/\//i.test(u || '');
+
 const RequirementRow = ({ r, ru }) => {
     const [open, setOpen] = useState(false);
     const title = ru ? r.title_ru : r.title_uz;
@@ -33,10 +35,10 @@ const RequirementRow = ({ r, ru }) => {
                 <ul className="fsr-evidence">
                     {evidence.map((e, i) => (
                         <li key={i}>
-                            {e.github_url
+                            {isHttp(e.github_url)
                                 ? <a href={e.github_url} target="_blank" rel="noopener noreferrer">{e.task_title || e.project_title}</a>
                                 : <span>{e.task_title || e.project_title}</span>}
-                            {e.project_title && <span className="fsr-muted"> · {e.project_title}</span>}
+                            {e.task_title && e.project_title && <span className="fsr-muted"> · {e.project_title}</span>}
                             {e.stack && <span className="fsr-muted"> · {e.stack}</span>}
                             {e.ai_score != null && <span className="fsr-muted"> · {e.ai_score}</span>}
                             {e.grade && <span className="fsr-muted"> · {e.grade}</span>}
@@ -100,7 +102,7 @@ const FullStackRoadmap = () => {
     const notDone = active.length - done;
     const lockedCount = reqs.length - active.length;
     const cert = data.certificate;
-    const failed = data.last_failed;
+    const failed = data.open_defense ? null : data.last_failed;
 
     return (
         <section className="fsr">

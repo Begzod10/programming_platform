@@ -73,3 +73,21 @@ test('public profile shows Full Stack badge', async () => {
   const link = await screen.findByRole('link', { name: /Full Stack/ });
   expect(link).toHaveAttribute('href', '/verify/ABCD234567');
 });
+
+test('integrator evidence without task_title renders no empty separator span', async () => {
+  const c = cert({ evidence: [{ key: 'integrator', title_uz: 'Integrator', title_ru: 'Интегратор', progress: '1/1',
+    evidence: [{ project_title: 'Shop', task_title: null, github_url: null }] }] });
+  fetch.mockResolvedValue({ ok: true, status: 200, json: async () => c });
+  const { container } = renderVerify();
+  expect(await screen.findByText('Integrator')).toBeInTheDocument();
+  expect(container.querySelector('.fsv-ev li').textContent).toBe('Shop');
+});
+
+test('a javascript: github_url is never rendered as a link', async () => {
+  const c = cert({ evidence: [{ key: 'frontend', title_uz: 'Frontend', title_ru: 'Фронтенд', progress: '1/1',
+    evidence: [{ project_title: 'Shop', task_title: 'Cart page', github_url: 'javascript:alert(1)' }] }] });
+  fetch.mockResolvedValue({ ok: true, status: 200, json: async () => c });
+  renderVerify();
+  expect(await screen.findByText('Cart page')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /Cart page/ })).not.toBeInTheDocument();
+});

@@ -133,3 +133,14 @@ test('revoke with a too short reason shows error and does not post', async () =>
   expect(await screen.findByRole('alert')).toBeInTheDocument();
   expect(posts()).toHaveLength(0);
 });
+
+test('does not link non-http urls', async () => {
+  defenses = [defense({
+    random_file: { path: 'a.py', repo_url: 'javascript:alert(1)', task_title: 'API' },
+    requirements: [{ key: 'frontend', title_uz: 'Frontend', title_ru: 'Фронтенд', done: true, progress: '2/2',
+      evidence: [{ task_title: 'Cart page', github_url: 'javascript:alert(1)' }] }],
+  })];
+  render(<FullStackDefenses />);
+  expect(await screen.findByText('Aziz Aliyev')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /Cart page|API/ })).not.toBeInTheDocument();
+});

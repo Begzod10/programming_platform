@@ -98,3 +98,23 @@ test('button is disabled during the retry window even when can_request is true',
   expect(screen.getAllByText(/Qayta so'rash/).length).toBeGreaterThan(0);
   expect(screen.queryByText(/talab bajarilmagan/)).not.toBeInTheDocument();
 });
+
+test('hides the last-failed box while a newer defense is open', async () => {
+  mockRequest.mockResolvedValue(me({
+    open_defense: { id: 2, status: 'requested' },
+    last_failed: { teacher_note: 'Eski izoh', checks: {}, decided_at: '2026-12-01T10:00:00Z' },
+  }));
+  render(<FullStackRoadmap />);
+  expect(await screen.findByText('Himoya kutilmoqda')).toBeInTheDocument();
+  expect(screen.queryByText(/Eski izoh/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Oxirgi himoya/)).not.toBeInTheDocument();
+});
+
+test('does not link a non-http github_url', async () => {
+  mockRequest.mockResolvedValue(me({ requirements: [req({ evidence: [{
+    project_title: 'Shop', task_title: 'Cart page', github_url: 'javascript:alert(1)' }] })] }));
+  render(<FullStackRoadmap />);
+  fireEvent.click(await screen.findByRole('button', { name: /isbot/i }));
+  expect(screen.getByText('Cart page')).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /Cart page/ })).not.toBeInTheDocument();
+});

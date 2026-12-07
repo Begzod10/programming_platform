@@ -15,6 +15,7 @@ class RequirementOut(BaseModel):
 
 
 class DefenseOut(BaseModel):
+    """Student-facing: never carries the random defense file or the requirement snapshot."""
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -25,8 +26,6 @@ class DefenseOut(BaseModel):
     decided_at: Optional[datetime] = None
     teacher_note: Optional[str] = None
     checks: Optional[Any] = None
-    random_file_json: Optional[str] = None
-    requirements_snapshot_json: str
 
 
 class CertificateBrief(BaseModel):

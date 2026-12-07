@@ -82,10 +82,14 @@ export default function FullStackVerify() {
                                 {(req.evidence || []).map((ev, i) => (
                                     <li key={i}>
                                         <span className="fsv-ev__project">{ev.project_title}</span>
-                                        {' · '}
-                                        {ev.github_url
-                                            ? <a href={ev.github_url} target="_blank" rel="noopener noreferrer">{ev.task_title}</a>
-                                            : <span>{ev.task_title}</span>}
+                                        {ev.task_title && (
+                                            <>
+                                                {' · '}
+                                                {/^https?:\/\//i.test(ev.github_url || '')
+                                                    ? <a href={ev.github_url} target="_blank" rel="noopener noreferrer">{ev.task_title}</a>
+                                                    : <span>{ev.task_title}</span>}
+                                            </>
+                                        )}
                                         {ev.stack && <span className="fsv-ev__tag">{ev.stack}</span>}
                                         {ev.grade && <span className="fsv-ev__tag">{ev.grade}</span>}
                                         {ev.ai_score != null && <span className="fsv-ev__tag">{ev.ai_score}</span>}

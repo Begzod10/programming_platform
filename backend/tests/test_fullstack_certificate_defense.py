@@ -70,7 +70,9 @@ async def test_request_goes_to_latest_team_project_teacher(async_client, db_sess
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["teacher_id"] == tb and body["status"] == REQUESTED
-    assert len(json.loads(body["requirements_snapshot_json"])) == 6
+    row = (await db_session.execute(
+        select(FullStackDefense).where(FullStackDefense.id == body["id"]))).scalar_one()
+    assert len(json.loads(row.requirements_snapshot_json)) == 6
     notes = (await db_session.execute(
         select(Notification).where(Notification.student_id == tb,
                                    Notification.type == "fullstack_defense"))).scalars().all()
@@ -145,6 +147,22 @@ async def test_random_file_is_one_of_the_students_files(async_client, db_session
     await db_session.commit()
     r = await async_client.post(f"{BASE}/defense", headers=h)
     assert r.status_code == 201, r.text
-    rf = json.loads(r.json()["random_file_json"])
+    row = (await db_session.execute(
+        select(FullStackDefense).where(FullStackDefense.id == r.json()["id"]))).scalar_one()
+    rf = json.loads(row.random_file_json)
     assert rf["path"] in {"a.js", "b.py"}
     assert rf["repo_url"] == "https://github.com/x/" + ("a" if rf["path"] == "a.js" else "b")
+
+
+async def test_student_never_sees_random_file_or_snapshot(async_client, db_session, all_done):
+    sid, h = await _user(async_client, "fsd_hide", db_session)
+    t, _ = await _user(async_client, "fsd_hidet", db_session)
+    await make_team(db_session, teacher_id=t, students=[sid], lead_id=sid, tasks=[
+        _task(sid, "javascript", ["a.js"]), _task(sid, "flask", ["b.py"])])
+    post = await async_client.post(f"{BASE}/defense", headers=h)
+    assert post.status_code == 201, post.text
+    me = await async_client.get(f"{BASE}/me", headers=h)
+    assert me.json()["open_defense"] is not None
+    for raw in (post.text, json.dumps(me.json()["open_defense"])):
+        assert "random_file" not in raw
+        assert "requirements_snapshot_json" not in raw
