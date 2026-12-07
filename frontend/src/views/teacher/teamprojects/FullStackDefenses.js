@@ -39,6 +39,7 @@ const DefenseCard = ({ d, ru, onDecide }) => {
         setError('');
         setBusy(true);
         const ok = await onDecide(d.id, {
+            decision: approve ? 'approve' : 'reject',
             checks,
             notes: {},
             teacher_note: note.trim() || null,

@@ -41,7 +41,7 @@ async def test_other_teacher_cannot_decide(async_client, db_session, all_done):
     sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_o")
     _, oh = await _user(async_client, "fdc_oo", db_session, role="teacher")
     r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide",
-                                headers=oh, json={"checks": ALL_OK})
+                                headers=oh, json={"decision": "approve", "checks": ALL_OK})
     assert r.status_code == 404
     row = (await db_session.execute(
         select(FullStackDefense.status).where(FullStackDefense.id == did))).scalar_one()
@@ -51,7 +51,7 @@ async def test_other_teacher_cannot_decide(async_client, db_session, all_done):
 async def test_all_four_pass_issues_certificate(async_client, db_session, all_done):
     sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_p")
     r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide",
-                                headers=th, json={"checks": ALL_OK})
+                                headers=th, json={"decision": "approve", "checks": ALL_OK})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["status"] == PASSED
@@ -73,10 +73,10 @@ async def test_one_failed_check_needs_note_and_fails(async_client, db_session, a
     sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_f")
     checks = {**ALL_OK, "algorithms": False}
     url = f"{BASE}/teacher/defenses/{did}/decide"
-    assert (await async_client.post(url, headers=th, json={"checks": checks})).status_code == 422
-    assert (await async_client.post(url, headers=th, json={"checks": checks, "teacher_note": "  "})
+    assert (await async_client.post(url, headers=th, json={"decision": "reject", "checks": checks})).status_code == 422
+    assert (await async_client.post(url, headers=th, json={"decision": "reject", "checks": checks, "teacher_note": "  "})
             ).status_code == 422
-    r = await async_client.post(url, headers=th, json={"checks": checks, "teacher_note": "study sorting"})
+    r = await async_client.post(url, headers=th, json={"decision": "reject", "checks": checks, "teacher_note": "study sorting"})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == FAILED and r.json()["certificate_code"] is None
     assert (await db_session.execute(
@@ -86,11 +86,46 @@ async def test_one_failed_check_needs_note_and_fails(async_client, db_session, a
     assert me["certificate"] is None
 
 
+async def _status_and_cert(db_session, did, sid):
+    db_session.expire_all()
+    st = (await db_session.execute(
+        select(FullStackDefense.status).where(FullStackDefense.id == did))).scalar_one()
+    cert = (await db_session.execute(
+        select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).first()
+    return st, cert
+
+
+async def test_reject_with_all_checks_true_is_400(async_client, db_session, all_done):
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_ra")
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
+                                json={"decision": "reject", "checks": ALL_OK, "teacher_note": "no"})
+    assert r.status_code == 400, r.text
+    st, cert = await _status_and_cert(db_session, did, sid)
+    assert st == REQUESTED and cert is None
+
+
+async def test_approve_with_one_false_check_is_400(async_client, db_session, all_done):
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_ap")
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
+                                json={"decision": "approve", "checks": {**ALL_OK, "algorithms": False},
+                                      "teacher_note": "x"})
+    assert r.status_code == 400, r.text
+    st, cert = await _status_and_cert(db_session, did, sid)
+    assert st == REQUESTED and cert is None
+
+
+async def test_decision_is_required(async_client, db_session, all_done):
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_nd")
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
+                                json={"checks": ALL_OK})
+    assert r.status_code == 422
+
+
 async def test_decide_twice_is_409(async_client, db_session, all_done):
     sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_d")
     url = f"{BASE}/teacher/defenses/{did}/decide"
-    assert (await async_client.post(url, headers=th, json={"checks": ALL_OK})).status_code == 200
-    assert (await async_client.post(url, headers=th, json={"checks": ALL_OK})).status_code == 409
+    assert (await async_client.post(url, headers=th, json={"decision": "approve", "checks": ALL_OK})).status_code == 200
+    assert (await async_client.post(url, headers=th, json={"decision": "approve", "checks": ALL_OK})).status_code == 409
     certs = (await db_session.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).scalars().all()
     assert len(certs) == 1
@@ -124,7 +159,7 @@ async def test_decide_loses_race_rowcount_zero_is_409(async_client, db_session, 
 
     monkeypatch.setattr(fc, "compute_requirements", racing)
     r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
-                                json={"checks": ALL_OK})
+                                json={"decision": "approve", "checks": ALL_OK})
     assert r.status_code == 409
     assert (await db_session.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).first() is None
@@ -138,7 +173,7 @@ async def test_code_collision_retries_with_fresh_code(async_client, db_session, 
     codes = iter(["ZZ22KK33MM", "YY44JJ55NN"])
     monkeypatch.setattr(fc, "generate_code", lambda: next(codes))
     r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
-                                json={"checks": ALL_OK})
+                                json={"decision": "approve", "checks": ALL_OK})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == PASSED and r.json()["certificate_code"] == "YY44JJ55NN"
     certs = (await db_session.execute(
@@ -151,7 +186,7 @@ async def test_already_certified_student_is_409_and_defense_stays_open(async_cli
     db_session.add(FullStackCertificate(student_id=sid, code="XX66HH77PP", evidence_json="[]"))
     await db_session.commit()
     r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
-                                json={"checks": ALL_OK})
+                                json={"decision": "approve", "checks": ALL_OK})
     assert r.status_code == 409
     db_session.expire_all()
     st = (await db_session.execute(

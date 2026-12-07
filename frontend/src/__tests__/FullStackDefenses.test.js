@@ -62,6 +62,7 @@ test('approve sends all four checks true', async () => {
   const [url, , body] = posts()[0];
   expect(url).toBe('http://test/api/v1/fullstack/teacher/defenses/7/decide');
   expect(JSON.parse(body)).toEqual(expect.objectContaining({
+    decision: 'approve',
     checks: { explain_code: true, live_change: true, algorithms: true, accessibility: true },
     notes: {},
   }));
@@ -106,6 +107,7 @@ test('reject with note posts and refetches both lists', async () => {
   await waitFor(() => expect(posts()).toHaveLength(1));
   const body = JSON.parse(posts()[0][2]);
   expect(body.teacher_note).toBe('Yaxshi emas');
+  expect(body.decision).toBe('reject');
   expect(body.checks.explain_code).toBe(false);
   await waitFor(() => expect(
     mockRequest.mock.calls.filter(c => c[1] === 'GET' && c[0].endsWith('teacher/certificates')).length).toBe(2));

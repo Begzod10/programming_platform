@@ -159,10 +159,15 @@ async def decide_defense(defense_id: int, body: DecideIn, db: AsyncSession = Dep
         raise HTTPException(status_code=409, detail="Himoya allaqachon hal qilingan")
 
     checks = body.checks.model_dump()
-    passed = all(checks.values())
+    all_ok = all(checks.values())
+    passed = body.decision == "approve"
+    if passed and not all_ok:
+        raise HTTPException(status_code=400, detail="Tasdiqlash uchun barcha tekshiruvlar o'tishi kerak")
+    if not passed and all_ok:
+        raise HTTPException(status_code=400, detail="Rad etish uchun kamida bitta tekshiruv o'tmagan bo'lishi kerak")
     note = (body.teacher_note or "").strip() or None
     if not passed and not note:
-        raise HTTPException(status_code=422, detail="Qabul qilinmagan tekshiruv uchun izoh yozing")
+        raise HTTPException(status_code=422, detail="Rad etish uchun izoh yozing")
 
     sid = d.student_id
     student = (await db.execute(select(Student).where(Student.id == sid))).scalar_one()

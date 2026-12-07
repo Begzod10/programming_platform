@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -52,6 +52,7 @@ class DecideChecks(BaseModel):
 
 
 class DecideIn(BaseModel):
+    decision: Literal["approve", "reject"]
     checks: DecideChecks
     notes: dict[str, str] = Field(default_factory=dict)
     teacher_note: Optional[str] = None
