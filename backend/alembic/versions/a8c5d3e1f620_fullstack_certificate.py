@@ -36,6 +36,10 @@ def upgrade() -> None:
         op.create_index("ix_fullstack_defenses_student_id", "fullstack_defenses", ["student_id"])
         op.create_index("ix_fullstack_defenses_teacher_id", "fullstack_defenses", ["teacher_id"])
         op.create_index("ix_fullstack_defenses_status", "fullstack_defenses", ["status"])
+        op.create_index(
+            "uq_fullstack_defenses_one_open", "fullstack_defenses", ["student_id"],
+            unique=True, postgresql_where=sa.text("status = 'requested'"),
+        )
 
     if "fullstack_certificates" not in existing:
         op.create_table(
@@ -58,6 +62,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_fullstack_certificates_code", table_name="fullstack_certificates")
     op.drop_table("fullstack_certificates")
+    op.drop_index("uq_fullstack_defenses_one_open", table_name="fullstack_defenses")
     op.drop_index("ix_fullstack_defenses_status", table_name="fullstack_defenses")
     op.drop_index("ix_fullstack_defenses_teacher_id", table_name="fullstack_defenses")
     op.drop_index("ix_fullstack_defenses_student_id", table_name="fullstack_defenses")

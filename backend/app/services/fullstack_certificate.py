@@ -5,6 +5,7 @@ stored. While any requirement is `locked` (its check does not exist yet) a
 defense request is refused.
 """
 import json
+import secrets
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Awaitable, Callable, Optional
@@ -27,6 +28,8 @@ MIN_STACKS = 2
 MIN_PEER_AVG = 4.0
 MIN_PEER_RATINGS = 4
 RETRY_DAYS = 14
+CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CODE_LENGTH = 10
 BASE_COURSES = ("HTML CSS", "Javascript", "SQL va PostgreSQL Asoslari", "Git va GitHub")
 
 _FRONTEND_AREAS = {"html_css", "css_frameworks", "javascript", "typescript", "react"}
@@ -250,3 +253,7 @@ async def own_teacher_id(db: AsyncSession, student_id: int) -> Optional[int]:
         .limit(1)
     )).first()
     return row[0] if row else None
+
+
+def generate_code() -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))

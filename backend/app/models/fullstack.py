@@ -5,7 +5,7 @@ Plain-string statuses (no DB enum), like code_task.py.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -16,6 +16,12 @@ REQUESTED, PASSED, FAILED = "requested", "passed", "failed"
 
 class FullStackDefense(Base):
     __tablename__ = "fullstack_defenses"
+    __table_args__ = (
+        # at most one open defense per student, enforced by the database
+        Index("uq_fullstack_defenses_one_open", "student_id", unique=True,
+              postgresql_where=text("status = 'requested'"),
+              sqlite_where=text("status = 'requested'")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     student_id: Mapped[int] = mapped_column(

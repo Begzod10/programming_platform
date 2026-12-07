@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class RequirementOut(BaseModel):
@@ -42,3 +42,32 @@ class FullStackMe(BaseModel):
     last_failed: Optional[DefenseOut] = None
     retry_after: Optional[datetime] = None
     certificate: Optional[CertificateBrief] = None
+
+
+class DecideChecks(BaseModel):
+    explain_code: bool
+    live_change: bool
+    algorithms: bool
+    accessibility: bool
+
+
+class DecideIn(BaseModel):
+    checks: DecideChecks
+    notes: dict[str, str] = Field(default_factory=dict)
+    teacher_note: Optional[str] = None
+
+
+class TeacherDefenseOut(BaseModel):
+    id: int
+    student_full_name: str
+    status: str
+    requested_at: datetime
+    decided_at: Optional[datetime] = None
+    random_file: Optional[Any] = None
+    requirements: list[Any] = []
+    checks: Optional[Any] = None
+    teacher_note: Optional[str] = None
+
+
+class DecideOut(TeacherDefenseOut):
+    certificate_code: Optional[str] = None
