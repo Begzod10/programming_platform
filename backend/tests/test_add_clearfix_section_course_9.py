@@ -153,3 +153,34 @@ def test_code_blocks_escape_tags_and_css_has_all_three_lines():
         pre = block[block.index("<pre>"):block.rindex("</pre>")]
         assert "<div" not in pre and "&lt;div" in pre
         assert 'content: "";' in pre and "display: block;" in pre and "clear: both;" in pre
+
+
+def test_block_goes_before_any_bug_h3_whatever_its_wording():
+    # prod RU sections_json says "Специальная ошибка", RU text_content says "Намеренная ошибка"
+    for html in ("<p>a</p><h3>⚠️ Правило</h3><p>b</p><h3>🐛 Специальная ошибка</h3><p>c</p>",
+                 "<p>a</p><h3>🐛 Намеренная ошибка</h3><p>c</p>",
+                 "<p>a</p><h3 class='x'>🐛 Ataylab xato</h3><p>c</p>"):
+        out = m.insert_block(html, m.CLEARFIX_HTML_RU, m.BUG_MARKER_RU)
+        assert out.index(m.MARKER) < out.index("🐛") and out.index("<p>a</p>") < out.index(m.MARKER)
+    tree = json.dumps([{"id": "t9", "type": "text", "html": "<p>a</p><h3>🐛 Специальная ошибка</h3>"},
+                       {"id": "t9triangle", "type": "text", "html": "<p>tri</p>"}], ensure_ascii=False)
+    out = json.loads(m.fix_sections(tree, m.CLEARFIX_HTML_RU, m.BUG_MARKER_RU))
+    assert m.MARKER in out[0]["html"] and m.MARKER not in out[1]["html"]
+
+
+def test_a_bug_emoji_outside_an_h3_does_not_move_the_block():
+    html = "<p>🐛 inline</p><p>x</p>"
+    assert m.insert_block(html, "B", m.BUG_MARKER_UZ) == html + "\n\nB"
+
+
+async def test_requirement_already_fixed_by_hand_is_left_alone(async_client):
+    cid, lid, _ = await _make(async_client, ru=False)
+    prod_req = "• Clearfix: .clearfix::after { content: ''; clear: both; display: block; }"
+    async with AsyncSessionLocal() as db:
+        (await db.execute(select(Lesson).where(Lesson.id == lid))).scalar_one().task_requirements = prod_req
+        await db.commit()
+    log = await _run(cid, lid, dry_run=False)
+    lesson, _ = await _state(lid)
+    assert lesson.task_requirements == prod_req
+    assert any("already has display: block" in line for line in log)
+    assert not any("NOT found" in line for line in log)

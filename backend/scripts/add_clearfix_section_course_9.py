@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -47,8 +48,9 @@ LESSON_ID = 13
 TITLE_MUST_CONTAIN = "before-after"
 
 MARKER = 'id="clearfix-nima"'
-BUG_MARKER_UZ = "🐛 Ataylab xato"
-BUG_MARKER_RU = "🐛 Намеренная ошибка"
+# The bug block's <h3> starts with 🐛; its wording differs between fields on prod
+# (UZ "Ataylab xato", RU text_content "Намеренная ошибка", RU sections_json "Специальная ошибка").
+BUG_MARKER_UZ = BUG_MARKER_RU = "🐛"
 
 CLEARFIX_HTML_UZ = f"""<h3 {MARKER}>🧹 Clearfix nima?</h3>
 <p>6-darsda (Div tegi) ko'rgan muammoni eslang: elementlarni <code>float: left</code> bilan yonma-yon qo'ysak, ular oddiy oqimdan "chiqib ketadi". Ota element ularning balandligini hisobga olmaydi va <strong>balandligi 0 bo'lib qoladi</strong>: foni va chegarasi ko'rinmay qoladi.</p>
@@ -87,15 +89,18 @@ NEW_REQ_SNIPPET = ".clearfix::after { content: ''; display: block; clear: both; 
 
 
 def insert_block(html: str, block: str, bug_marker: str) -> str:
-    """Put block right before the <h3> that holds bug_marker, else append. No-op if already there."""
+    """Put block right before the first <h3> whose text holds bug_marker, else append. No-op if already there."""
     if MARKER in html:
         return html
-    idx = html.find(bug_marker)
-    if idx != -1:
-        h3 = html.rfind("<h3", 0, idx)
-        if h3 != -1:
-            return html[:h3] + block + "\n\n" + html[h3:]
+    h3 = _bug_h3(html, bug_marker)
+    if h3 != -1:
+        return html[:h3] + block + "\n\n" + html[h3:]
     return html + "\n\n" + block
+
+
+def _bug_h3(html: str, bug_marker: str) -> int:
+    found = re.search(r"<h3\b[^>]*>[^<]*" + re.escape(bug_marker), html)
+    return found.start() if found else -1
 
 
 def fix_req(text: str) -> str:
@@ -109,7 +114,7 @@ def fix_sections(sections_json: str, block: str, bug_marker: str) -> str:
     changed = False
     texts = [s for s in tree if isinstance(s, dict) and s.get("type") == "text"]
     if texts and not any(MARKER in (s.get("html") or "") for s in texts):
-        target = next((s for s in texts if bug_marker in (s.get("html") or "")), texts[-1])
+        target = next((s for s in texts if _bug_h3(s.get("html") or "", bug_marker) != -1), texts[-1])
         target["html"] = insert_block(target.get("html") or "", block, bug_marker)
         changed = True
     for s in tree:
@@ -173,6 +178,8 @@ async def run(db, dry_run: bool, lesson_id: int = LESSON_ID, course_id: int = CO
     req = lesson.task_requirements or ""
     if NEW_REQ_SNIPPET in req:
         log.append(f"requirement now: {NEW_REQ_SNIPPET}")
+    elif re.search(r"\.clearfix::after\s*\{[^}]*display:\s*block", req):
+        log.append("task_requirements: clearfix line already has display: block, left as is")
     else:
         log.append("task_requirements: clearfix snippet NOT found, nothing changed there. Current text:\n" + req)
 
