@@ -143,10 +143,14 @@ const FullStackRoadmap = () => {
                     ) : (
                         <>
                             <button type="button" className="fsr-btn"
-                                disabled={!data.can_request || busy} onClick={requestDefense}>
+                                disabled={!data.can_request || !!data.retry_after || busy} onClick={requestDefense}>
                                 {ru ? 'Запросить защиту' : "Himoyaga so'rash"}
                             </button>
-                            {!data.can_request && (
+                            {data.retry_after ? (
+                                <span className="fsr-muted">
+                                    {ru ? 'Повторно: ' : "Qayta so'rash: "}{fmtDate(data.retry_after, ru)}
+                                </span>
+                            ) : !data.can_request && (
                                 <span className="fsr-muted">
                                     {ru
                                         ? `${notDone} требований не выполнено, ${lockedCount} требований ещё не добавлено`

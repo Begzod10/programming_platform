@@ -85,3 +85,16 @@ test('shows certificate link', async () => {
   const link = await screen.findByRole('link', { name: /ABCDEFGH23/ });
   expect(link).toHaveAttribute('href', '/verify/ABCDEFGH23');
 });
+
+test('button is disabled during the retry window even when can_request is true', async () => {
+  mockRequest.mockResolvedValue(me({
+    can_request: true,
+    last_failed: { teacher_note: 'x', checks: {}, decided_at: '2026-12-01T10:00:00Z' },
+    retry_after: '2026-12-15T10:00:00Z',
+  }));
+  render(<FullStackRoadmap />);
+  const btn = await screen.findByRole('button', { name: /Himoyaga so'rash/ });
+  expect(btn).toBeDisabled();
+  expect(screen.getAllByText(/Qayta so'rash/).length).toBeGreaterThan(0);
+  expect(screen.queryByText(/talab bajarilmagan/)).not.toBeInTheDocument();
+});
