@@ -10,11 +10,15 @@ from app.config import settings
 from app.api.v1.router import api_router
 from app.db.database import init_db
 from app.core.exceptions import register_exception_handlers
+from app.core.log_redaction import install_log_redaction
 from app.scheduler import start_scheduler, scheduler
 from app.utils import certificate as cert_utils
 from app.db import base  # noqa: F401  ensures all models register on Base.metadata
 from app.db.database import AsyncSessionLocal
 from fastapi.staticfiles import StaticFiles
+
+# WS endpoints auth via ?token=<jwt>; mask it before uvicorn logs the path.
+install_log_redaction()
 
 UPLOAD_ROOT = Path(settings.UPLOAD_DIR)
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
