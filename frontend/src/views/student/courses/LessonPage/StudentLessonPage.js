@@ -226,6 +226,17 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
         setShowCelebration(true);
     }, [projectDone, projectScore, lesson?.id]);
 
+    // This component is not remounted between lessons. Clear the project
+    // form when the lesson changes, so an unsubmitted lesson never sends
+    // the previous lesson's description / GitHub link (project 12224 was
+    // graded on the previous lesson's Symbol description). The fetch effect
+    // below refills it only if THIS lesson was already submitted. Keyed on
+    // lesson.id alone so a UZ/RU switch doesn't wipe what the student typed.
+    useEffect(() => {
+        setProjectForm({github_url: '', live_demo_url: '', description: ''});
+        setZipFile(null);
+    }, [lesson?.id]);
+
     useEffect(() => {
         // Mark any previous lesson's data as stale immediately — see
         // projectDataFresh above for why this must happen via the ref, not
