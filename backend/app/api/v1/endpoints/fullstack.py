@@ -11,8 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.dependencies import get_current_student, get_current_teacher, get_db
 from app.models.fullstack import FAILED, PASSED, REQUESTED, FullStackCertificate, FullStackDefense
 from app.models.user import Student, UserRole
-from app.schemas.fullstack import DecideIn, DecideOut, DefenseOut, FullStackMe, TeacherDefenseOut
+from app.schemas.fullstack import (
+    DecideIn, DecideOut, DefenseOut, FullStackMe, RevokeIn, TeacherCertificateOut, TeacherDefenseOut, VerifyOut,
+)
 from app.services import fullstack_certificate as fc
+from app.services.teacher_students import teacher_student_ids_subquery
 from app.services.notification_service import notify_fullstack_decided, notify_fullstack_defense_requested
 
 router = APIRouter()
@@ -206,3 +209,86 @@ async def decide_defense(defense_id: int, body: DecideIn, db: AsyncSession = Dep
     out = DecideOut(**_teacher_out(d, name), certificate_code=code)
     await notify_fullstack_decided(db, sid, passed)
     return out
+
+
+_PRIVATE_KEYS = {"student_id", "username", "email", "phone"}
+
+
+def _strip_private(o):
+    if isinstance(o, dict):
+        return {k: _strip_private(v) for k, v in o.items() if k not in _PRIVATE_KEYS}
+    if isinstance(o, list):
+        return [_strip_private(v) for v in o]
+    return o
+
+
+@router.get("/verify/{code}", response_model=VerifyOut)
+async def verify_certificate(code: str, db: AsyncSession = Depends(get_db)):
+    """Public (no auth). Never exposes phone, email, username, student id or the revoke reason."""
+    row = (await db.execute(
+        select(FullStackCertificate, Student.full_name)
+        .join(Student, Student.id == FullStackCertificate.student_id)
+        .where(FullStackCertificate.code == code.strip().upper()))).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Sertifikat topilmadi")
+    cert, full_name = row
+    teacher_name = None
+    if cert.issued_by_teacher_id:
+        teacher_name = (await db.execute(
+            select(Student.full_name).where(Student.id == cert.issued_by_teacher_id))).scalar_one_or_none()
+    return VerifyOut(
+        code=cert.code, full_name=full_name or "—", issued_at=cert.issued_at,
+        teacher_full_name=teacher_name or "—",
+        evidence=_strip_private(_loads(cert.evidence_json) or []),
+        revoked=cert.revoked_at is not None, revoked_at=cert.revoked_at)
+
+
+@router.get("/teacher/certificates", response_model=list[TeacherCertificateOut])
+async def teacher_certificates(db: AsyncSession = Depends(get_db),
+                               teacher: Student = Depends(get_current_teacher)):
+    mine = teacher_student_ids_subquery(teacher.id)
+    rows = (await db.execute(
+        select(FullStackCertificate, Student.full_name, Student.username)
+        .join(Student, Student.id == FullStackCertificate.student_id)
+        .where(FullStackCertificate.student_id.in_(select(mine.c.student_id)))
+        .order_by(FullStackCertificate.issued_at.desc(), FullStackCertificate.id.desc()))).all()
+    return [TeacherCertificateOut(
+        id=c.id, code=c.code, student_full_name=fn or un, issued_at=c.issued_at,
+        revoked=c.revoked_at is not None, revoked_at=c.revoked_at, revoked_reason=c.revoked_reason)
+        for c, fn, un in rows]
+
+
+@router.post("/certificates/{certificate_id}/revoke", response_model=TeacherCertificateOut)
+async def revoke_certificate(certificate_id: int, body: RevokeIn, db: AsyncSession = Depends(get_db),
+                             teacher: Student = Depends(get_current_teacher)):
+    tid = teacher.id
+    mine = teacher_student_ids_subquery(tid)
+    cert = (await db.execute(
+        select(FullStackCertificate).where(
+            FullStackCertificate.id == certificate_id,
+            FullStackCertificate.student_id.in_(select(mine.c.student_id))))).scalar_one_or_none()
+    if cert is None:
+        raise HTTPException(status_code=404, detail="Sertifikat topilmadi")
+    now = datetime.now(timezone.utc)
+    reason = body.reason.strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=422, detail="Sabab kamida 3 belgi")
+    # conditional flip so two concurrent revokes cannot both succeed
+    res = await db.execute(
+        update(FullStackCertificate)
+        .where(FullStackCertificate.id == certificate_id, FullStackCertificate.revoked_at.is_(None))
+        .values(revoked_at=now, revoked_reason=reason, revoked_by_teacher_id=tid)
+        .execution_options(synchronize_session=False))
+    if res.rowcount == 0:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Sertifikat allaqachon bekor qilingan")
+    await db.commit()
+    db.expire_all()
+    row = (await db.execute(
+        select(FullStackCertificate, Student.full_name, Student.username)
+        .join(Student, Student.id == FullStackCertificate.student_id)
+        .where(FullStackCertificate.id == certificate_id))).one()
+    c, fn, un = row
+    return TeacherCertificateOut(
+        id=c.id, code=c.code, student_full_name=fn or un, issued_at=c.issued_at,
+        revoked=True, revoked_at=c.revoked_at, revoked_reason=c.revoked_reason)

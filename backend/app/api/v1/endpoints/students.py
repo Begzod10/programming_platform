@@ -17,6 +17,7 @@ from app.schemas.public_profile import (
     PublicAchievement,
     PublicCertificate,
     PublicTeamProject,
+    PublicFullStackCertificate,
 )
 from app.services import profile_sync
 from app.services.gennis_service import GennisService
@@ -131,6 +132,14 @@ async def get_public_profile(
         for title, role, grade, submitted_at in tp_res.all()
     ]
 
+    from app.models.fullstack import FullStackCertificate
+    fs_row = (await db.execute(
+        select(FullStackCertificate.code, FullStackCertificate.issued_at).where(
+            FullStackCertificate.student_id == student.id,
+            FullStackCertificate.revoked_at.is_(None)))).first()
+    fullstack_certificate = (
+        PublicFullStackCertificate(code=fs_row[0], issued_at=fs_row[1]) if fs_row else None)
+
     return PublicProfile(
         username=student.username,
         full_name=student.full_name,
@@ -144,6 +153,7 @@ async def get_public_profile(
         certificates=certificates,
         achievements=achievements,
         team_projects=team_projects,
+        fullstack_certificate=fullstack_certificate,
     )
 
 

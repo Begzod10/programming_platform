@@ -71,3 +71,27 @@ class TeacherDefenseOut(BaseModel):
 
 class DecideOut(TeacherDefenseOut):
     certificate_code: Optional[str] = None
+
+
+class VerifyOut(BaseModel):
+    code: str
+    full_name: str
+    issued_at: datetime
+    teacher_full_name: str
+    evidence: list[Any] = []
+    revoked: bool
+    revoked_at: Optional[datetime] = None
+
+
+class RevokeIn(BaseModel):
+    reason: str = Field(min_length=3)
+
+
+class TeacherCertificateOut(BaseModel):
+    id: int
+    code: str
+    student_full_name: str
+    issued_at: datetime
+    revoked: bool
+    revoked_at: Optional[datetime] = None
+    revoked_reason: Optional[str] = None
