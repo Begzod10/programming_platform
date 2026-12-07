@@ -183,31 +183,24 @@ async def decide_defense(defense_id: int, body: DecideIn, db: AsyncSession = Dep
     code = None
     if passed:
         for _ in range(5):
-            code = fc.generate_code()
-            db.add(FullStackCertificate(student_id=sid, defense_id=defense_id, code=code,
-                                        issued_at=now, issued_by_teacher_id=tid, evidence_json=evidence))
+            attempt = fc.generate_code()
             try:
-                await db.commit()
+                async with db.begin_nested():  # SAVEPOINT: the flip above is never undone
+                    db.add(FullStackCertificate(
+                        student_id=sid, defense_id=defense_id, code=attempt, issued_at=now,
+                        issued_by_teacher_id=tid, evidence_json=evidence))
+                    await db.flush()
+                code = attempt
                 break
             except IntegrityError:
-                await db.rollback()
-                code = None
                 if (await db.execute(select(FullStackCertificate.id).where(
                         FullStackCertificate.student_id == sid))).first():
-                    break  # the student already holds one: do not loop
-                # code clash: the flip was rolled back with the session, redo it
-                await db.execute(
-                    update(FullStackDefense).where(FullStackDefense.id == defense_id,
-                                                   FullStackDefense.status == REQUESTED)
-                    .values(status=PASSED, decided_at=now,
-                            checks_json=json.dumps({**checks, "notes": body.notes}, ensure_ascii=False),
-                            teacher_note=note).execution_options(synchronize_session=False))
+                    await db.rollback()  # student already certified: defense stays requested
+                    raise HTTPException(status_code=409, detail="Sertifikat allaqachon berilgan")
         if code is None:
             await db.rollback()
             raise HTTPException(status_code=409, detail="Sertifikat berib bo'lmadi")
-    else:
-        await db.commit()
-
+    await db.commit()
     db.expire_all()
     d = (await db.execute(select(FullStackDefense).where(FullStackDefense.id == defense_id))).scalar_one()
     out = DecideOut(**_teacher_out(d, name), certificate_code=code)

@@ -108,3 +108,64 @@ async def test_only_one_requested_defense_per_student_in_db(async_client, db_ses
     with pytest.raises(IntegrityError):
         await db_session.commit()
     await db_session.rollback()
+
+
+async def test_decide_loses_race_rowcount_zero_is_409(async_client, db_session, all_done, monkeypatch):
+    from sqlalchemy import update
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_r")
+    real = fc.compute_requirements
+
+    async def racing(db, student_id):
+        out = await real(db, student_id)
+        await db_session.execute(update(FullStackDefense).where(FullStackDefense.id == did)
+                                 .values(status=FAILED))
+        await db_session.commit()  # a concurrent decide committed first
+        return out
+
+    monkeypatch.setattr(fc, "compute_requirements", racing)
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
+                                json={"checks": ALL_OK})
+    assert r.status_code == 409
+    assert (await db_session.execute(
+        select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).first() is None
+
+
+async def test_code_collision_retries_with_fresh_code(async_client, db_session, all_done, monkeypatch):
+    other, _ = await _user(async_client, "fdc_cc_o", db_session)
+    db_session.add(FullStackCertificate(student_id=other, code="ZZ22KK33MM", evidence_json="[]"))
+    await db_session.commit()
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_cc")
+    codes = iter(["ZZ22KK33MM", "YY44JJ55NN"])
+    monkeypatch.setattr(fc, "generate_code", lambda: next(codes))
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
+                                json={"checks": ALL_OK})
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == PASSED and r.json()["certificate_code"] == "YY44JJ55NN"
+    certs = (await db_session.execute(
+        select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).scalars().all()
+    assert [c.code for c in certs] == ["YY44JJ55NN"]
+
+
+async def test_already_certified_student_is_409_and_defense_stays_open(async_client, db_session, all_done):
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_ac")
+    db_session.add(FullStackCertificate(student_id=sid, code="XX66HH77PP", evidence_json="[]"))
+    await db_session.commit()
+    r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide", headers=th,
+                                json={"checks": ALL_OK})
+    assert r.status_code == 409
+    db_session.expire_all()
+    st = (await db_session.execute(
+        select(FullStackDefense.status).where(FullStackDefense.id == did))).scalar_one()
+    assert st == REQUESTED
+
+
+async def test_defense_request_integrity_error_maps_to_409(async_client, db_session, all_done, monkeypatch):
+    from app.api.v1.endpoints import fullstack as ep
+    sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_ie")
+    real = ep._defenses
+
+    async def blind(db, student_id, status_):
+        return [] if status_ == REQUESTED else await real(db, student_id, status_)
+
+    monkeypatch.setattr(ep, "_defenses", blind)  # skip the pre-check; the index must stop it
+    assert (await async_client.post(f"{BASE}/defense", headers=sh)).status_code == 409
