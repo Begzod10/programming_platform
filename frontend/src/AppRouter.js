@@ -53,6 +53,7 @@ import TeacherAchievements      from './views/teacher/TeacherAchievements/Teache
 import ProjectLeaderboard       from './views/shared/ProjectLeaderboard/ProjectLeaderboard';
 import ProjectRating            from './views/student/projectrating/ProjectRating';
 import PublicProfile            from './views/public/PublicProfile/PublicProfile';
+import FullStackVerify          from './views/public/FullStackVerify/FullStackVerify';
 import ActivityAnalytics        from './views/teacher/activityanalytics/ActivityAnalytics';
 import ErrorLogPage             from './views/teacher/errorlog/ErrorLogPage';
 import TeacherCodeChecks        from './views/teacher/codechecks/TeacherCodeChecks';
@@ -109,6 +110,7 @@ function AppRouter() {
 
             {/* Public profile (no auth) — sharable URL: /u/<username> */}
             <Route path="/u/:username" element={<PublicProfile />} />
+            <Route path="/verify/:code" element={<FullStackVerify />} />
 
             {/* Kids' early-learning games, playable without an account —
                 stars are tracked client-side in localStorage instead of the

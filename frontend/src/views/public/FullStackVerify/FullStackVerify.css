@@ -1,0 +1,20 @@
+.fsv-shell { min-height: 100vh; display: flex; justify-content: center; padding: 32px 16px; background: #f5f6fa; color: #1f2430; }
+.fsv-shell--state { align-items: center; }
+.fsv-card { width: 100%; max-width: 720px; background: #fff; border-radius: 16px; padding: 32px; box-shadow: 0 8px 30px rgba(0,0,0,0.08); align-self: flex-start; }
+.fsv-kicker { text-transform: uppercase; letter-spacing: 0.12em; font-size: 12px; color: #6c5ce7; font-weight: 700; }
+.fsv-name { margin: 8px 0 12px; font-size: 32px; }
+.fsv-meta { display: grid; gap: 4px; color: #4a5160; font-size: 15px; }
+.fsv-code { font-family: monospace; background: #eef0f6; padding: 2px 6px; border-radius: 4px; }
+.fsv-revoked { background: #fdecec; color: #b42318; border: 1px solid #f5b5b0; padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
+.fsv-h2 { margin: 28px 0 12px; font-size: 18px; }
+.fsv-req { border: 1px solid #e3e6ef; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+.fsv-req__head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.fsv-req__progress { color: #00795b; font-weight: 500; }
+.fsv-ev { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
+.fsv-ev a { color: #6c5ce7; }
+.fsv-ev__tag { margin-left: 6px; font-size: 12px; background: #eef0f6; padding: 1px 6px; border-radius: 6px; }
+.fsv-empty { text-align: center; }
+.fsv-empty__title { font-size: 22px; font-weight: 700; }
+.fsv-empty__sub { margin-top: 6px; color: #6b7280; }
+.fsv-spinner { width: 32px; height: 32px; border: 3px solid #d9dcea; border-top-color: #6c5ce7; border-radius: 50%; animation: fsv-spin 0.8s linear infinite; }
+@keyframes fsv-spin { to { transform: rotate(360deg); } }

@@ -149,6 +149,14 @@ export default function PublicProfile() {
                         </span>
                     </div>
                     <div className="pp-hero__handle">@{data.username}</div>
+                    {data.fullstack_certificate && (
+                        <a
+                            className="pp-fs-badge"
+                            href={`/verify/${encodeURIComponent(data.fullstack_certificate.code)}`}
+                        >
+                            🎓 Full Stack Developer
+                        </a>
+                    )}
                     <div className="pp-hero__joined">На платформе с {new Date(data.joined_at).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</div>
 
                     <div className="pp-hero__share">
