@@ -46,6 +46,7 @@ describe('LessonEditor page sections', () => {
     renderEditor();
     const content = await screen.findByRole('region', { name: '1. Содержание урока' });
     expect(within(content).getByText('Сохраняется кнопкой «Сохранить»')).toBeInTheDocument();
+    expect(within(content).getByText(/Порядок блоков можно менять через ⠿ или ↑ ↓/)).toBeInTheDocument();
     const vocab = screen.getByRole('region', { name: '2. Термины урока' });
     expect(within(vocab).getByText(NOW_HINT)).toBeInTheDocument();
     const quiz = screen.getByRole('region', { name: '3. Вопросы для командных игр' });

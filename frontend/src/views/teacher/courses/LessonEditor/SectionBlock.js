@@ -5,6 +5,7 @@ import ExerciseFileUpload from '../ExercsieFileUpload/ExercsieFileUpload';
 import { RichTextEditor } from './RichTextEditor';
 import { ExerciseRow } from './ExerciseRow';
 import { makeExercise, CODE_LANGS } from './lessonEditorConstants';
+import { moveExerciseInList, nextExerciseOrder } from './exerciseOrder';
 
 /* ─────────────────────────────────────────────
    SECTION BLOCK
@@ -18,28 +19,30 @@ export const SectionBlock = ({ section, onUpdate, onDelete, index, total, onMove
     const meta = SECTION_TYPES.find(t => t.type === section.type);
     const ytId = section.type === 'video' ? getYTId(section.videoUrl || '') : null;
 
-    const addExercise = () => update({ exercises: [...(section.exercises || []), makeExercise()] });
+    const addExercise = () => {
+        const list = section.exercises || [];
+        update({ exercises: [...list, { ...makeExercise(), order: nextExerciseOrder(list) }] });
+    };
     const updateExercise = (lid, data) => update({ exercises: (section.exercises || []).map(e => (e._localId || e.id) === lid ? data : e) });
     const deleteExercise = (lid) => update({ exercises: (section.exercises || []).filter(e => (e._localId || e.id) !== lid) });
+    // Moves change `order` too, so the new position reaches students after Save.
     const moveExercise = (lid, dir) => {
-        const list = [...(section.exercises || [])];
+        const list = section.exercises || [];
         const idx = list.findIndex(e => (e._localId || e.id) === lid);
-        if (idx < 0) return;
-        const t = idx + dir;
-        if (t < 0 || t >= list.length) return;
-        [list[idx], list[t]] = [list[t], list[idx]];
-        update({ exercises: list });
+        const moved = moveExerciseInList(list, idx, dir);
+        if (moved !== list) update({ exercises: moved });
     };
 
     const taskCount = (section.exercises || []).length;
     const projectFileCount = (section.projectFiles || []).length;
 
     return (
-        <div className={`lep-section${collapsed ? ' lep-section--collapsed' : ''}`} {...dragHandleProps}>
+        <div className={`lep-section${collapsed ? ' lep-section--collapsed' : ''}`}>
             {/* HEAD */}
             <div className="lep-section-head">
                 <div className="lep-section-head-left">
-                    <span className="lep-drag-handle" title="Перетащить для сортировки">⠿</span>
+                    {/* Only the handle drags, so selecting text in the block's inputs never starts a drag. */}
+                    <span className="lep-drag-handle" title="Перетащить для сортировки" {...dragHandleProps}>⠿</span>
                     <div className="lep-section-num">{index + 1}</div>
                     <span className="lep-section-icon">{meta?.icon}</span>
                     <span className="lep-section-badge">{meta?.label}</span>

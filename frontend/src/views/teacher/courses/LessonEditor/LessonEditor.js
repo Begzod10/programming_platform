@@ -15,7 +15,8 @@ export { makeSection };
 const SAVE_ON_BUTTON = 'Сохраняется кнопкой «Сохранить»';
 const SAVE_NOW = 'Изменения сохраняются сразу (кнопки «Сохранить» и «Отмена» на них не влияют)';
 const EDITOR_SECTIONS = [
-    { id: 'lep-sec-content', n: 1, label: 'Содержание урока', hint: SAVE_ON_BUTTON, mode: 'button' },
+    { id: 'lep-sec-content', n: 1, label: 'Содержание урока', hint: SAVE_ON_BUTTON, mode: 'button',
+      note: 'Порядок блоков можно менять через ⠿ или ↑ ↓ (перетаскиванием или кнопками).' },
     { id: 'lep-sec-vocab', n: 2, label: 'Термины урока', hint: SAVE_NOW, mode: 'now' },
     { id: 'lep-sec-quiz', n: 3, label: 'Вопросы для командных игр', hint: SAVE_NOW, mode: 'now' },
 ];
@@ -33,6 +34,7 @@ const EditorSection = ({ section, className = '', children }) => (
             <p className={`lep-part-hint lep-part-hint--${section.mode}`}>
                 <span aria-hidden="true">{section.mode === 'button' ? '💾 ' : '⚡ '}</span>{section.hint}
             </p>
+            {section.note && <p className="lep-part-note">{section.note}</p>}
         </div>
         {children}
     </section>
