@@ -69,7 +69,7 @@ export function LessonQuizBankEditor({ lessonId, apiBaseUrl }) {
         <div className="lep-quiz-bank">
             <div className="lep-quiz-bank-header">
                 <div>
-                    <h3>🎮 Вопросы для командных игр</h3>
+                    <h3>🎮 Банк вопросов урока</h3>
                     <p>Стандартные вопросы по этому уроку — можно импортировать в любую викторину</p>
                 </div>
                 <button className="lep-quiz-bank-add-btn" onClick={openAdd}>+ Добавить вопрос</button>

@@ -61,7 +61,7 @@ export default function LessonVocabEditor({ courseId, lessonId, apiBaseUrl = '/a
             const r = await fetch(`${base}/generate`, { method: 'POST', headers: authHeaders });
             const data = await r.json().catch(() => ({}));
             if (!r.ok) {
-                setGenNote({ ok: false, text: data?.error?.message || data?.detail || "Yaratib bo'lmadi, keyinroq urinib ko'ring" });
+                setGenNote({ ok: false, text: data?.error?.message || data?.detail || 'Не удалось сгенерировать, попробуйте позже' });
                 return;
             }
             const added = data.added || [];
@@ -69,15 +69,18 @@ export default function LessonVocabEditor({ courseId, lessonId, apiBaseUrl = '/a
             setGenNote({
                 ok: true,
                 text: added.length
-                    ? `${added.length} ta atama qo'shildi`
-                    : "Yangi atama topilmadi (dars matni qisqa yoki atamalar allaqachon bor)",
+                    ? `Добавлено терминов: ${added.length}`
+                    : 'Новых терминов не найдено (текст урока короткий или термины уже есть)',
             });
         } catch {
-            setGenNote({ ok: false, text: "Yaratib bo'lmadi, keyinroq urinib ko'ring" });
+            setGenNote({ ok: false, text: 'Не удалось сгенерировать, попробуйте позже' });
         } finally { setGenerating(false); }
     };
 
-    const handleDelete = async (id) => {
+    // Deleting is immediate on the server, so ask first (same as the quiz questions).
+    const handleDelete = async (w) => {
+        if (!window.confirm(`Удалить термин «${w.word}»?`)) return;
+        const id = w.id;
         await fetch(`${base}/${id}`, { method: 'DELETE', headers: authHeaders });
         setWords(prev => prev.filter(w => w.id !== id));
     };
@@ -113,12 +116,13 @@ export default function LessonVocabEditor({ courseId, lessonId, apiBaseUrl = '/a
         <div className="lve-panel">
             <div className="lve-header">
                 <span className="lve-icon">📚</span>
-                <span className="lve-title">Dars atamalari (Tayyorgarlik ro'yxati)</span>
-                <span className="lve-count">{words.length} ta</span>
+                <span className="lve-title">Список для подготовки к уроку</span>
+                <span className="lve-count">Терминов: {words.length}</span>
                 <button className="lve-btn-gen" onClick={handleGenerate} disabled={generating || loading}>
-                    {generating ? 'Yaratilmoqda...' : '🤖 Avtomatik yaratish'}
+                    {generating ? 'Генерация...' : '🤖 Сгенерировать автоматически'}
                 </button>
             </div>
+            <p className="lve-gen-explain">ИИ добавит только новые термины урока; уже существующие не изменяются.</p>
             {genNote && (
                 <div className={`lve-gen-note ${genNote.ok ? 'lve-gen-note--ok' : 'lve-gen-note--bad'}`} role="status">
                     {genNote.text}
@@ -128,7 +132,8 @@ export default function LessonVocabEditor({ courseId, lessonId, apiBaseUrl = '/a
             <div className="lve-add-row">
                 <input
                     className="lve-input"
-                    placeholder="Atama (so'z)"
+                    placeholder="Термин (слово)"
+                    aria-label="Термин"
                     value={newWord}
                     onChange={e => setNewWord(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && document.getElementById('lve-def-input')?.focus()}
@@ -136,14 +141,16 @@ export default function LessonVocabEditor({ courseId, lessonId, apiBaseUrl = '/a
                 <input
                     id="lve-def-input"
                     className="lve-input lve-input--def"
-                    placeholder="Ta'rifi (o'zbek tilida)"
+                    placeholder="Определение (узб.)"
+                    aria-label="Определение (узб.)"
                     value={newDef}
                     onChange={e => setNewDef(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && handleAdd()}
                 />
                 <input
                     className="lve-input lve-input--def"
-                    placeholder="Определение (на русском)"
+                    placeholder="Определение (рус.)"
+                    aria-label="Определение (рус.)"
                     value={newDefRu}
                     onChange={e => setNewDefRu(e.target.value)}
                     onKeyDown={e => e.key === 'Enter' && handleAdd()}
@@ -153,41 +160,41 @@ export default function LessonVocabEditor({ courseId, lessonId, apiBaseUrl = '/a
                     onClick={handleAdd}
                     disabled={saving || !newWord.trim() || !newDef.trim()}
                 >
-                    {saving ? '...' : '+ Qo\'sh'}
+                    {saving ? '...' : '+ Добавить'}
                 </button>
             </div>
 
             {loading ? (
-                <div className="lve-empty">Yuklanmoqda...</div>
+                <div className="lve-empty">Загрузка...</div>
             ) : words.length === 0 ? (
-                <div className="lve-empty">Hali atamalar qo'shilmagan</div>
+                <div className="lve-empty">Термины ещё не добавлены</div>
             ) : (
                 <div className="lve-list">
                     {words.map(w => (
                         <div key={w.id} className="lve-item">
                             {editId === w.id ? (
                                 <div className="lve-edit-row">
-                                    <input className="lve-input" value={editWord} onChange={e => setEditWord(e.target.value)} />
-                                    <input className="lve-input lve-input--def" value={editDef} onChange={e => setEditDef(e.target.value)} />
-                                    <input className="lve-input lve-input--def" placeholder="Определение (на русском)" value={editDefRu} onChange={e => setEditDefRu(e.target.value)} />
-                                    <button className="lve-btn-save" onClick={handleSaveEdit} disabled={saving}>Saqlash</button>
-                                    <button className="lve-btn-cancel" onClick={() => setEditId(null)}>✕</button>
+                                    <input className="lve-input" placeholder="Термин (слово)" aria-label="Термин" value={editWord} onChange={e => setEditWord(e.target.value)} />
+                                    <input className="lve-input lve-input--def" placeholder="Определение (узб.)" aria-label="Определение (узб.)" value={editDef} onChange={e => setEditDef(e.target.value)} />
+                                    <input className="lve-input lve-input--def" placeholder="Определение (рус.)" aria-label="Определение (рус.)" value={editDefRu} onChange={e => setEditDefRu(e.target.value)} />
+                                    <button className="lve-btn-save" onClick={handleSaveEdit} disabled={saving}>Сохранить</button>
+                                    <button className="lve-btn-cancel" onClick={() => setEditId(null)} title="Отменить редактирование">✕</button>
                                 </div>
                             ) : (
                                 <>
                                     <div className="lve-item-word">
                                         {w.word}
-                                        {w.source === 'ai' && <span className="lve-badge-ai" title="AI yaratgan">AI</span>}
+                                        {w.source === 'ai' && <span className="lve-badge-ai" title="Создано ИИ">AI</span>}
                                     </div>
                                     <div className="lve-item-defs">
-                                        <div className="lve-item-def">{w.definition}</div>
+                                        <div className="lve-item-def" title="Определение (узб.)">{w.definition}</div>
                                         {w.definition_ru
-                                            ? <div className="lve-item-def lve-item-def--ru">{w.definition_ru}</div>
-                                            : <div className="lve-item-def lve-item-def--missing">Ruscha ta'rif yo'q</div>}
+                                            ? <div className="lve-item-def lve-item-def--ru" title="Определение (рус.)">{w.definition_ru}</div>
+                                            : <div className="lve-item-def lve-item-def--missing">Нет определения на русском</div>}
                                     </div>
                                     <div className="lve-item-actions">
-                                        <button className="lve-btn-edit" onClick={() => startEdit(w)}>✎</button>
-                                        <button className="lve-btn-del" onClick={() => handleDelete(w.id)}>✕</button>
+                                        <button className="lve-btn-edit" onClick={() => startEdit(w)} title="Редактировать">✎</button>
+                                        <button className="lve-btn-del" onClick={() => handleDelete(w)} title="Удалить термин" aria-label="Удалить термин">✕</button>
                                     </div>
                                 </>
                             )}

@@ -155,39 +155,39 @@ describe('LessonVocabEditor', () => {
 
   test('the generate button asks the server and appends what came back', async () => {
     await open({ [`POST ${BASE}/generate`]: () => json({ added: generated }) });
-    fireEvent.click(screen.getByRole('button', { name: /Avtomatik yaratish/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Сгенерировать автоматически/ }));
     expect(await screen.findByText('property')).toBeInTheDocument();
     expect(screen.getByText('значение')).toBeInTheDocument();
     expect(sent('POST', `${BASE}/generate`)).toHaveLength(1);
-    expect(screen.getByText('2 ta atama qo\'shildi')).toBeInTheDocument();
+    expect(screen.getByText('Добавлено терминов: 2')).toBeInTheDocument();
   });
 
   test('says so when the AI found nothing new', async () => {
     await open({ [`POST ${BASE}/generate`]: () => json({ added: [] }) });
-    fireEvent.click(screen.getByRole('button', { name: /Avtomatik yaratish/ }));
-    expect(await screen.findByText(/Yangi atama topilmadi/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Сгенерировать автоматически/ }));
+    expect(await screen.findByText(/Новых терминов не найдено/)).toBeInTheDocument();
   });
 
   test('shows the server message when generation fails', async () => {
     await open({ [`POST ${BASE}/generate`]: () => json(
       { success: false, error: { code: 502, message: 'AI hozircha ishlamayapti, keyinroq urinib ko\'ring' } }, false, 502) });
-    fireEvent.click(screen.getByRole('button', { name: /Avtomatik yaratish/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Сгенерировать автоматически/ }));
     expect(await screen.findByText(/AI hozircha ishlamayapti/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Avtomatik yaratish/ })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /Сгенерировать автоматически/ })).not.toBeDisabled();
   });
 
   test('a network failure during generation is reported, not swallowed', async () => {
     await open({ [`POST ${BASE}/generate`]: () => Promise.reject(new Error('offline')) });
-    fireEvent.click(screen.getByRole('button', { name: /Avtomatik yaratish/ }));
-    expect(await screen.findByText(/Yaratib bo'lmadi/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Сгенерировать автоматически/ }));
+    expect(await screen.findByText(/Не удалось сгенерировать/)).toBeInTheDocument();
   });
 
   test('a new word is sent with its Russian definition', async () => {
     await open({ [`POST ${BASE}`]: () => json({ id: 5, word: 'margin', definition: 'chekka', definition_ru: 'отступ', source: 'manual', order: 1 }) });
-    fireEvent.change(screen.getByPlaceholderText("Atama (so'z)"), { target: { value: 'margin' } });
-    fireEvent.change(screen.getByPlaceholderText("Ta'rifi (o'zbek tilida)"), { target: { value: 'chekka' } });
-    fireEvent.change(screen.getByPlaceholderText('Определение (на русском)'), { target: { value: 'отступ' } });
-    fireEvent.click(screen.getByRole('button', { name: /Qo'sh/ }));
+    fireEvent.change(screen.getByLabelText('Термин'), { target: { value: 'margin' } });
+    fireEvent.change(screen.getByLabelText('Определение (узб.)'), { target: { value: 'chekka' } });
+    fireEvent.change(screen.getByLabelText('Определение (рус.)'), { target: { value: 'отступ' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Добавить' }));
     expect(await screen.findByText('margin')).toBeInTheDocument();
     expect(sent('POST', BASE)[0].body).toEqual({ word: 'margin', definition: 'chekka', definition_ru: 'отступ', order: 1 });
   });
@@ -196,7 +196,7 @@ describe('LessonVocabEditor', () => {
     await open({ [`PUT ${BASE}/1`]: () => json({ ...existing[0], definition_ru: 'новое' }) });
     fireEvent.click(screen.getByRole('button', { name: '✎' }));
     fireEvent.change(screen.getByDisplayValue('селектор'), { target: { value: 'новое' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Saqlash' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     expect(await screen.findByText('новое')).toBeInTheDocument();
     expect(sent('PUT', `${BASE}/1`)[0].body).toEqual({ word: 'selector', definition: 'tanlagich', definition_ru: 'новое', order: 4 });
   });
