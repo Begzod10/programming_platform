@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import ReactDOM from 'react-dom';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import {
@@ -16,7 +16,8 @@ import LessonPage from '../LessonPage/LessonPage';
 import AssignStudentsModal from '../AssignStudentsModal/AssignStudentsModal';
 import { API_URL, useHttp, headers, getCurrentUser } from '../../../../api/search/base';
 import { useAuth } from '../../../../context/AuthContext';
-import { sameId, apiToLesson, lessonToApi, exerciseToApi } from './helpers';
+import { sameId, apiToLesson } from './helpers';
+import { hydrateEditorLesson, saveLessonFlow } from './lessonSave';
 import { ConfirmModal } from './ConfirmModal';
 import { CategoriesModal } from './CategoriesModal';
 import { SortableCourseCard } from './SortableCourseCard';
@@ -76,8 +77,24 @@ const TeacherCourses = () => {
     const activeLesson  = (lessonId && !isNewPath && activeCourse)
         ? activeCourse.lessons.find(l => sameId(l.id, lessonId)) || null
         : null;
-    // Урок для редактора (edit mode)
-    const editingLesson = isEdit ? activeLesson : null;
+    // Урок для редактора (edit mode): exercises come from the teacher-only endpoint with their
+    // answer keys, so a save never sends back the empty fields of the render-only stubs.
+    const [editorRows, setEditorRows] = useState(null);   // { lessonId, rows }
+    useEffect(() => {
+        if (!isEdit || !courseId || !lessonId) return undefined;
+        let cancelled = false;
+        setEditorRows(null);
+        request(`${API_URL}v1/courses/${courseId}/lessons/${lessonId}/exercises/editor`, 'GET', null, headers())
+            .then(rows => { if (!cancelled) setEditorRows({ lessonId, rows: Array.isArray(rows) ? rows : [] }); })
+            // Without rows every exercise is left exactly as stored (never PUT or deleted).
+            .catch(() => { if (!cancelled) setEditorRows({ lessonId, rows: [] }); });
+        return () => { cancelled = true; };
+    }, [isEdit, courseId, lessonId]); // eslint-disable-line
+    const editingLesson = useMemo(
+        () => (isEdit && activeLesson && editorRows && sameId(editorRows.lessonId, lessonId)
+            ? hydrateEditorLesson(activeLesson, editorRows.rows) : null),
+        [isEdit, activeLesson, editorRows, lessonId],
+    );
 
     /* ── Initial load ── */
     const loadCategories = () => {
@@ -134,22 +151,6 @@ const TeacherCourses = () => {
     }, [showCourseModal, savingCourse]);
 
     /* ── Exercise sync ── */
-    const syncExercises = async (cId, lId, oldExercises, newExercises) => {
-        const oldIds = oldExercises.map(e => e.id).filter(Boolean);
-        const newIds = newExercises.map(e => e.id).filter(Boolean);
-        for (const id of oldIds.filter(id => !newIds.includes(id))) {
-            await request(`${API_URL}v1/courses/${cId}/lessons/${lId}/exercises/${id}`, 'DELETE', null, headers()).catch(() => {});
-        }
-        for (const ex of newExercises) {
-            const body = JSON.stringify(exerciseToApi(ex));
-            if (ex.id && oldIds.includes(ex.id)) {
-                await request(`${API_URL}v1/courses/${cId}/lessons/${lId}/exercises/${ex.id}`, 'PUT', body, headers()).catch(() => {});
-            } else {
-                await request(`${API_URL}v1/courses/${cId}/lessons/${lId}/exercises`, 'POST', body, headers()).catch(() => {});
-            }
-        }
-    };
-
     const filteredCourses = courses.filter(c => {
         if (activeFilter === 'all') return true;
         if (activeFilter === 'uncategorized') return !c.category_id;
@@ -287,23 +288,21 @@ const TeacherCourses = () => {
     /* ── Lesson CRUD ── */
     const saveLesson = async (formData) => {
         if (!activeCourse) return;
-        const body   = lessonToApi(formData);
-        const method = editingLesson ? 'PUT' : 'POST';
-        const url    = editingLesson
-            ? `${API_URL}v1/courses/${activeCourse.id}/lessons/${editingLesson.id}`
-            : `${API_URL}v1/courses/${activeCourse.id}/lessons`;
+        const send = (url, method, body) =>
+            request(url, method, body == null ? null : JSON.stringify(body), headers());
+        const newOrder = (activeCourse.lessons || []).reduce((m, l) => Math.max(m, (l.order || 0) + 1), 0);
         try {
-            const savedLesson = await request(url, method, JSON.stringify({ ...body, is_active: true }), headers());
-            const lId         = savedLesson?.id || editingLesson?.id;
-            const exSection   = formData.sections?.find(s => s.type === 'exercise');
-            if (lId && exSection) {
-                const oldEx = editingLesson?.sections?.find(s => s.type === 'exercise')?.exercises || [];
-                await syncExercises(activeCourse.id, lId, oldEx, exSection.exercises || []);
-            }
+            await saveLessonFlow(send, {
+                lessonsUrl: `${API_URL}v1/courses/${activeCourse.id}/lessons`,
+                original: editingLesson,
+                form: formData,
+                newOrder,
+            });
             loadLessons(activeCourse.id);
             navigate(`/teacher/courses/${activeCourse.id}`);
         } catch (err) {
             console.error('saveLesson error:', err);
+            window.alert('Не удалось сохранить урок. Попробуйте ещё раз.');
         }
     };
     const toggleLessonPublish = (lesson) => {

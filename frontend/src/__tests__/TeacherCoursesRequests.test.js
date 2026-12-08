@@ -38,14 +38,11 @@ describe('TeacherCourses.js — network calls go through useHttp()', () => {
     );
   });
 
-  test('syncExercises uses request() instead of fetch() for create/update/delete', () => {
-    const syncExercisesMatch = source.match(
-      /const syncExercises = async[\s\S]*?\n {4}\};/
-    );
-    expect(syncExercisesMatch).not.toBeNull();
-    const syncExercisesBody = syncExercisesMatch[0];
-    expect(syncExercisesBody).not.toMatch(/(?<![.\w])fetch\(/);
-    expect(syncExercisesBody).toMatch(/request\(/);
+  test('lesson saves (exercises included) go through request() via saveLessonFlow', () => {
+    // syncExercises was replaced by lessonSave.saveLessonFlow, which is handed a
+    // `send` wrapper around request() — see LessonEditorSave.test.js.
+    expect(source).not.toMatch(/const syncExercises/);
+    expect(source).toMatch(/const send = \(url, method, body\) =>\s*request\(/);
   });
 });
 
