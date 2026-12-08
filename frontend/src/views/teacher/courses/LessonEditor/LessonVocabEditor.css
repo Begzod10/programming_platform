@@ -108,3 +108,16 @@
     margin-left: 6px; font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
     background: #ede9ff; color: var(--color-primary, #6c5ce7); vertical-align: middle;
 }
+
+.lve-gen-explain {
+    margin: -8px 0 14px;
+    font-size: 12px;
+    color: rgba(26,26,46,0.55);
+}
+
+/* The Russian button label is longer; let the header wrap on narrow screens. */
+.lve-header { flex-wrap: wrap; }
+.lve-title { min-width: 160px; }
+@media (max-width: 560px) {
+    .lve-btn-gen { width: 100%; }
+}

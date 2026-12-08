@@ -10,6 +10,38 @@ import { makeSection } from './lessonEditorConstants';
 // Re-export makeSection so existing callers keep working.
 export { makeSection };
 
+// The page has three parts that save differently; each gets a numbered,
+// titled section that says how it is saved.
+const SAVE_ON_BUTTON = 'Сохраняется кнопкой «Сохранить»';
+const SAVE_NOW = 'Изменения сохраняются сразу (кнопки «Сохранить» и «Отмена» на них не влияют)';
+const EDITOR_SECTIONS = [
+    { id: 'lep-sec-content', n: 1, label: 'Содержание урока', hint: SAVE_ON_BUTTON, mode: 'button' },
+    { id: 'lep-sec-vocab', n: 2, label: 'Термины урока', hint: SAVE_NOW, mode: 'now' },
+    { id: 'lep-sec-quiz', n: 3, label: 'Вопросы для командных игр', hint: SAVE_NOW, mode: 'now' },
+];
+
+const jumpTo = (id) => {
+    const el = document.getElementById(id);
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+};
+
+const EditorSection = ({ section, className = '', children }) => (
+    <section id={section.id} className={`lep-part lep-part--${section.mode} ${className}`}
+             aria-labelledby={`${section.id}-title`}>
+        <div className="lep-part-head">
+            <h2 className="lep-part-title" id={`${section.id}-title`}>{section.n}. {section.label}</h2>
+            <p className={`lep-part-hint lep-part-hint--${section.mode}`}>
+                <span aria-hidden="true">{section.mode === 'button' ? '💾 ' : '⚡ '}</span>{section.hint}
+            </p>
+        </div>
+        {children}
+    </section>
+);
+
+const NotYetSaved = ({ what }) => (
+    <p className="lep-part-empty">Сначала сохраните урок — {what} можно будет добавить после этого.</p>
+);
+
 /* ─────────────────────────────────────────────
    MAIN EXPORT: LESSON EDITOR PAGE
 ───────────────────────────────────────────── */
@@ -86,6 +118,7 @@ const LessonEditorPage = ({ course, lesson, chapters, onSave, onClose, apiBaseUr
                     </div>
                 </div>
                 <div className="lep-header-right">
+                    <span className="lep-header-save-hint">Сохраняет только содержание урока</span>
                     <button className="lep-cancel-btn" onClick={guardedClose}>Отмена</button>
                     <button className="lep-save-btn" onClick={handleSave} disabled={saving || !form.title.trim()}>
                         {saving
@@ -96,6 +129,15 @@ const LessonEditorPage = ({ course, lesson, chapters, onSave, onClose, apiBaseUr
                 </div>
             </div>
 
+            <nav className="lep-parts-nav" aria-label="Разделы редактора">
+                {EDITOR_SECTIONS.map(sec => (
+                    <button key={sec.id} type="button" className="lep-parts-nav-btn" onClick={() => jumpTo(sec.id)}>
+                        <span className="lep-parts-nav-num">{sec.n}</span>{sec.label}
+                    </button>
+                ))}
+            </nav>
+
+            <EditorSection section={EDITOR_SECTIONS[0]}>
             <div className="lep-body">
                 <aside className="lep-sidebar">
                     <div className="lep-sidebar-card">
@@ -199,16 +241,23 @@ const LessonEditorPage = ({ course, lesson, chapters, onSave, onClose, apiBaseUr
                     )}
                 </main>
             </div>
-            {lesson?.id && (
-                <LessonVocabEditor
-                    courseId={course?.id}
-                    lessonId={lesson.id}
-                    apiBaseUrl={apiBaseUrl}
-                />
-            )}
-            {lesson?.id && (
-                <LessonQuizBankEditor lessonId={lesson.id} apiBaseUrl={apiBaseUrl} />
-            )}
+            </EditorSection>
+
+            <EditorSection section={EDITOR_SECTIONS[1]}>
+                {lesson?.id ? (
+                    <LessonVocabEditor
+                        courseId={course?.id}
+                        lessonId={lesson.id}
+                        apiBaseUrl={apiBaseUrl}
+                    />
+                ) : <NotYetSaved what="термины" />}
+            </EditorSection>
+
+            <EditorSection section={EDITOR_SECTIONS[2]}>
+                {lesson?.id
+                    ? <LessonQuizBankEditor lessonId={lesson.id} apiBaseUrl={apiBaseUrl} />
+                    : <NotYetSaved what="вопросы" />}
+            </EditorSection>
         </div>
     );
 };
