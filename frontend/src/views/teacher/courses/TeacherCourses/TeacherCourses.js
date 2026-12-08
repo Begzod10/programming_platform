@@ -22,7 +22,7 @@ import { CategoriesModal } from './CategoriesModal';
 import { SortableCourseCard } from './SortableCourseCard';
 import { CategoryPicker } from './CategoryPicker';
 import { Loader } from './Loader';
-import { canEditLessons } from '../lessonEditAccess';
+import { canEditLessons, lessonEditPath } from '../lessonEditAccess';
 
 // Category state is loaded from the backend (categories table). The previous
 // hardcoded `INITIAL_CHAPTERS` list was removed in favor of real categories
@@ -370,6 +370,8 @@ const TeacherCourses = () => {
                     else navigate(`/teacher/courses/${activeCourse.id}`);
                 }}
                 onNavigate={(l) => navigate(`/teacher/courses/${activeCourse.id}/lessons/${l.id}`)}
+                canEdit={canEdit}
+                onEdit={() => navigate(lessonEditPath(activeCourse.id, activeLesson.id))}
             />
         );
     }
@@ -384,6 +386,7 @@ const TeacherCourses = () => {
                 onAddLesson={() => navigate(`/teacher/courses/${activeCourse.id}/lessons/new`)}
                 onToggleLessonPublish={toggleLessonPublish}
                 onReorderLessons={reorderLessons}
+                onEditLesson={(lesson) => navigate(lessonEditPath(activeCourse.id, lesson.id))}
                 canEdit={canEdit}
             />
         );
