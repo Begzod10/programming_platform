@@ -298,7 +298,7 @@ const ExerciseBlock = ({ section }) => {
 /* ═══════════════════════════════════════════
    Main LessonPage
 ═══════════════════════════════════════════ */
-const LessonPage = ({ lesson, course, allLessons, onBack, onNavigate }) => {
+const LessonPage = ({ lesson, course, allLessons, onBack, onNavigate, canEdit = false, onEdit }) => {
     const [copiedId, setCopiedId] = useState(null);
 
     useEffect(() => {
@@ -361,6 +361,11 @@ const LessonPage = ({ lesson, course, allLessons, onBack, onNavigate }) => {
                     <span className="lp-breadcrumb-current">{lesson.title}</span>
                 </div>
                 <div className="lp-top-actions">
+                    {canEdit && (
+                        <div className="lp-lesson-action-btns">
+                            <button className="lp-edit-btn" onClick={onEdit}>✏️ Редактировать</button>
+                        </div>
+                    )}
                     <div className="lp-nav-btns">
                         <button className="lp-nav-btn" onClick={() => prevLesson && onNavigate(prevLesson)} disabled={!prevLesson}>
                             ← Предыдущий

@@ -8,7 +8,7 @@ from app.services import exercise_service
 from app.schemas.exercise import (
     ExerciseCreate, ExerciseUpdate, ExerciseRead,
     ExerciseSubmitRequest, ExerciseSubmissionRead,
-    ExerciseReorderRequest
+    ExerciseReorderRequest, ExerciseEditorRead
 )
 from app.models.user import Student
 
@@ -24,6 +24,13 @@ def _translate_exercise_dto(dto, lang: Optional[str]) -> None:
         tr = ts.get("exercise", dto.id, lang, field_name)
         if tr:
             setattr(dto, field_name, tr)
+
+
+async def _require_lesson_exercise(db: AsyncSession, lesson_id: int, exercise_id: int) -> None:
+    """404 unless the exercise belongs to the lesson in the URL."""
+    exercise = await exercise_service.get_exercise_by_id(db, exercise_id)
+    if not exercise or exercise.lesson_id != lesson_id:
+        raise HTTPException(status_code=404, detail="Mashq topilmadi")
 
 
 @router.get("/{lesson_id}/exercises", response_model=List[ExerciseRead])
@@ -52,6 +59,25 @@ async def create_exercise(
 ):
     """Yangi mashq qo'shish — POST /courses/{course_id}/lessons/{lesson_id}/exercises"""
     return await exercise_service.create_exercise(db, lesson_id, data)
+
+
+@router.get("/{lesson_id}/exercises/editor", response_model=List[ExerciseEditorRead])
+async def get_exercises_for_editor(
+        course_id: int,
+        lesson_id: int,
+        current_teacher: Student = Depends(get_lesson_editor),
+        db: AsyncSession = Depends(get_db),
+):
+    """Full rows (answer keys included) for the teacher lesson editor only."""
+    from app.models.exercise import Exercise
+    from app.models.lesson import Lesson
+    lesson = (await db.execute(select(Lesson).where(Lesson.id == lesson_id))).scalar_one_or_none()
+    if not lesson or lesson.course_id != course_id:
+        raise HTTPException(status_code=404, detail="Dars topilmadi")
+    rows = await db.execute(
+        select(Exercise).where(Exercise.lesson_id == lesson_id).order_by(Exercise.order, Exercise.id)
+    )
+    return rows.scalars().all()
 
 
 # ⚠️ MUHIM: /reorder static route {exercise_id} dan OLDIN turishi SHART
@@ -137,6 +163,7 @@ async def update_exercise(
         db: AsyncSession = Depends(get_db)
 ):
     """Mashqni yangilash — PUT /courses/{course_id}/lessons/{lesson_id}/exercises/{exercise_id}"""
+    await _require_lesson_exercise(db, lesson_id, exercise_id)
     return await exercise_service.update_exercise(db, exercise_id, data)
 
 
@@ -148,6 +175,7 @@ async def delete_exercise(
         db: AsyncSession = Depends(get_db)
 ):
     """Mashqni o'chirish — DELETE /courses/{course_id}/lessons/{lesson_id}/exercises/{exercise_id}"""
+    await _require_lesson_exercise(db, lesson_id, exercise_id)
     result = await exercise_service.delete_exercise(db, exercise_id)
     if not result:
         raise HTTPException(status_code=404, detail="Mashq topilmadi")

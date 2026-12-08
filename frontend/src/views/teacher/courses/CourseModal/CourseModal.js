@@ -191,6 +191,7 @@ const CourseModal = ({
     onAddLesson,
     onToggleLessonPublish,
     onReorderLessons,
+    onEditLesson,
     canEdit = true,
 }) => {
     const {
@@ -228,6 +229,7 @@ const CourseModal = ({
             isOver={overId === lesson.id && dragId !== lesson.id}
             onOpen={() => { if (!isDragging) onOpenLesson(lesson); }}
             canEdit={canEdit}
+            onEdit={() => onEditLesson && onEditLesson(lesson)}
             onTogglePublish={() => onToggleLessonPublish(lesson)}
             onDragHandleMouseDown={(e) => { e.stopPropagation(); handleMouseDown(e, lesson.id); }}
             onMouseEnter={() => handleMouseEnter(lesson.id)}
@@ -339,7 +341,7 @@ const CourseModal = ({
 ───────────────────────────────────────── */
 const LessonCard = ({
     lesson, index, canEdit,
-    onOpen, onTogglePublish,
+    onOpen, onEdit, onTogglePublish,
     isDragging, isOver,
     onDragHandleMouseDown,
     onMouseEnter, onMouseUp,
@@ -389,6 +391,17 @@ const LessonCard = ({
                     : <div className="cdp-lesson-no-img">📹</div>
                 }
                 <span className="cdp-lesson-num-badge">Урок {index}</span>
+
+                {canEdit && (
+                    <div className="cdp-lesson-card-actions" onClick={e => e.stopPropagation()}>
+                        <button
+                            className="cdp-lesson-action-btn edit"
+                            onMouseDown={e => e.stopPropagation()}
+                            onClick={e => { e.stopPropagation(); onEdit(); }}
+                            aria-label="Редактировать урок"
+                        >✏️</button>
+                    </div>
+                )}
 
                 <div className="cdp-lesson-play-overlay">
                     <div className="cdp-lesson-play-circle">▶</div>

@@ -75,6 +75,14 @@ class ExerciseRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ExerciseEditorRead(ExerciseRead):
+    """Teacher lesson editor only (get_lesson_editor): includes the answer keys."""
+    correct_answers: Optional[str] = None
+    correct_order: Optional[str] = None
+    expected_answer: Optional[str] = None
+    explanation: Optional[str] = None
+
+
 class ExerciseSubmitRequest(BaseModel):
     student_answer: str  # JSON string yoki oddiy matn
     time_spent_ms: Optional[int] = None

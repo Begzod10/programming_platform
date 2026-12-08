@@ -18,8 +18,10 @@ export const parseToComma = (val) => {
 };
 
 export const commaToJsonArray = (str) => {
-    if (!str) return null;
-    const arr = str.split(',').map(s => s.trim()).filter(Boolean);
+    // Accept arrays and already-encoded JSON arrays too, so a value is never double-encoded.
+    const flat = parseToComma(str);
+    if (!flat) return null;
+    const arr = flat.split(',').map(s => s.trim()).filter(Boolean);
     return arr.length === 0 ? null : JSON.stringify(arr);
 };
 
@@ -49,7 +51,7 @@ export const apiToLesson = (l) => {
             // sections_json may not include the project block — append from task fields if missing
             if (!sections.find(s => s.type === 'project') &&
                 (l.task_title || l.task_description || l.task_requirements || l.task_technologies || l.task_deadline_days)) {
-                sections.push({ id: `p${l.id}`, type: 'project', label: l.task_title || 'Loyiha', description: l.task_description || '', requirements: l.task_requirements || '', techStack: l.task_technologies || '', deadline: l.task_deadline_days || '' });
+                sections.push({ id: `p${l.id}`, type: 'project', _injected: true, label: l.task_title || 'Loyiha', description: l.task_description || '', requirements: l.task_requirements || '', techStack: l.task_technologies || '', deadline: l.task_deadline_days || '' });
             }
             return { id: l.id, title: l.title, chapter: l.chapter || '', image: l.image_url || '', completed: false, order: l.order || 0, is_published: l.is_published || false, sections };
         } catch (_) { }
@@ -73,7 +75,8 @@ export const lessonToApi = (form) => {
     const project = form.sections?.find(s => s.type === 'project');
     const mashq   = form.sections?.find(s => s.type === 'mashq');
     return {
-        title: form.title, order: Number(form.order) || 0, chapter: form.chapter || '',
+        // No `order` here: a save must not move the lesson (reordering has its own requests).
+        title: form.title, chapter: form.chapter || '',
         image_url: form.image || '',
         sections_json: JSON.stringify(form.sections || []),
         text_content: form.sections?.find(s => s.type === 'text')?.html || '',
