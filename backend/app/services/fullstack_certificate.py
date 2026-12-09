@@ -72,6 +72,9 @@ class Requirement:
     title_ru: str
     locked: bool
     check: Optional[Callable[[AsyncSession, int], Awaitable[RequirementResult]]]
+    # Checked by the teacher at the defense (no automatic check): shown on the roadmap, never blocks the
+    # request, and recorded as done in the certificate evidence when the teacher ticks it.
+    teacher_check: bool = False
 
 
 def _iso(dt) -> Optional[str]:
@@ -323,10 +326,7 @@ async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
     return out
 
 
-_LOCKED = [
-    ("ai", "AI integratsiya", "Интеграция AI"),
-    ("userbot", "Telegram userbot", "Telegram userbot"),
-]
+_LOCKED: list = []   # every requirement is active since phase 2 PR-D
 
 REQUIREMENTS: list[Requirement] = [
     Requirement("frontend", "Frontend: 2 ta Advanced loyiha (85+)", "Frontend: 2 проекта Advanced (85+)", False, _check_frontend),
@@ -347,6 +347,9 @@ REQUIREMENTS: list[Requirement] = [
     Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
                 False, _skill_check("openapi")),
     Requirement("react_ts", "React + TypeScript: 2 ta loyiha", "React + TypeScript: 2 проекта", False, _check_react_ts),
+    Requirement("ai", "AI integratsiya (kalit repoda emas)", "Интеграция AI (ключ не в репозитории)", False, _skill_check("ai")),
+    Requirement("userbot", "Telegram userbot (Telethon/Pyrogram) — himoyada", "Telegram userbot (Telethon/Pyrogram) — на защите",
+                False, None, teacher_check=True),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
 
@@ -360,13 +363,19 @@ async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
         out.append({
             "key": req.key, "title_uz": req.title_uz, "title_ru": req.title_ru,
             "locked": req.locked, "done": bool(res.done) and not req.locked,
-            "progress": res.progress, "evidence": res.evidence,
+            "progress": res.progress, "evidence": res.evidence, "teacher_check": req.teacher_check,
         })
     return out
 
 
 def can_request(reqs: list[dict]) -> bool:
-    return all(r["done"] and not r["locked"] for r in reqs)
+    """Every automatic requirement done; teacher checks are decided at the defense itself."""
+    return all(not r["locked"] and (r["done"] or r.get("teacher_check")) for r in reqs)
+
+
+def with_teacher_checks(reqs: list[dict], checks: dict) -> list[dict]:
+    """The requirement list with each teacher check set to what the teacher ticked at the defense."""
+    return [{**r, "done": bool(checks.get(r["key"]))} if r.get("teacher_check") else r for r in reqs]
 
 
 async def own_teacher_id(db: AsyncSession, student_id: int) -> Optional[int]:

@@ -640,3 +640,95 @@ def all_files(blueprint: dict) -> list[str]:
 
 def endpoint_label(endpoint: dict) -> str:
     return f"{endpoint['method']} {endpoint['path']}"
+
+
+# ── AI feature (Full Stack phase 2, PR-D) ─────────────────────────────────────────────────────────────
+# A web team with an Advanced backend member gets one extra endpoint that calls an AI model with the
+# student's OWN key (free Groq/Gemini tiers are enough): the key comes from the environment, never the repo.
+AI_ENDPOINT_ID = "ai.assist"
+_AI_FILES = {"flask": "backend/ai_service.py", "fastapi": "backend/ai_service.py",
+             "django": "backend/api/ai_service.py", "express": "backend/services/ai.js"}
+_AI_OWNER_AREAS = {"flask": ("flask",), "fastapi": ("fastapi",), "django": ("django",), "express": ("node",)}
+
+
+def _purpose(uz: str, ru: str) -> dict:
+    return {"uz": uz, "ru": ru}
+
+
+AI_PURPOSES = {
+    "online_shop": _purpose("Mahsulot nomi va xususiyatlaridan qisqa sotuv tavsifini yozish",
+                            "Писать короткое продающее описание по названию и характеристикам товара"),
+    "social_feed": _purpose("Post matnini qisqartirish va unga 3 ta mos heshteg taklif qilish",
+                            "Сокращать текст поста и предлагать к нему 3 подходящих хештега"),
+    "crm": _purpose("Mijoz bilan bitim tarixidan keyingi qadam bo'yicha qisqa tavsiya berish",
+                    "Давать короткую рекомендацию о следующем шаге по истории сделки с клиентом"),
+    "booking": _purpose("Mijozning erkin matndagi so'rovidan (\"ertaga kechqurun\") mos sana va vaqtni ajratib olish",
+                        "Извлекать подходящие дату и время из свободного запроса клиента («завтра вечером»)"),
+    "dashboard": _purpose("Yozuvlar statistikasidan 2-3 jumlali xulosa (tendensiya, eng katta toifa) yozish",
+                          "Писать вывод в 2-3 предложения по статистике записей (тенденция, крупнейшая категория)"),
+    "task_tracker": _purpose("Katta vazifa tavsifini 3-5 ta kichik qadamga bo'lish",
+                             "Разбивать описание большой задачи на 3-5 небольших шагов"),
+    "blog": _purpose("Maqola matnidan qisqa annotatsiya (2-3 jumla) yozish",
+                     "Писать краткую аннотацию (2-3 предложения) по тексту статьи"),
+    "survey": _purpose("So'rovnoma javoblaridan asosiy fikrlarning qisqa xulosasini yozish",
+                       "Писать краткую сводку основных мнений по ответам опроса"),
+    "quiz": _purpose("Berilgan mavzu bo'yicha 4 variantli bitta test savolini yaratish",
+                     "Создавать один тестовый вопрос с 4 вариантами по заданной теме"),
+    "library": _purpose("Kitob nomi va muallifidan qisqa tavsif va o'xshash 2 ta kitob taklifini berish",
+                        "По названию и автору книги давать краткое описание и 2 похожие книги"),
+    "finance": _purpose("Xarajatlar ro'yxatidan tejash bo'yicha 2-3 ta aniq maslahat berish",
+                        "Давать 2-3 конкретных совета по экономии на основе списка расходов"),
+    "bot_panel": _purpose("Admin yozgan xabar matnini foydalanuvchilarga yuborish uchun aniq va qisqa qilib qayta yozish",
+                          "Переписывать текст сообщения админа для рассылки пользователям — ясно и коротко"),
+    "recipes": _purpose("Mavjud masalliqlar ro'yxatidan oddiy retsept taklif qilish",
+                        "Предлагать простой рецепт по списку имеющихся ингредиентов"),
+    "events": _purpose("Tadbir nomi, sanasi va joyidan e'lon matnini yozish",
+                       "Писать текст анонса по названию, дате и месту мероприятия"),
+    "jobs": _purpose("Vakansiya talablaridan nomzod uchun suhbatga 3 ta savol tayyorlash",
+                     "Готовить 3 вопроса для собеседования по требованиям вакансии"),
+    "attendance": _purpose("Davomat ma'lumotidan kim ko'p qoldirayotgani haqida qisqa xulosa yozish",
+                           "Писать короткий вывод о том, кто чаще всего пропускает, по данным посещаемости"),
+    "habits": _purpose("Odat bajarilish tarixidan rag'batlantiruvchi qisqa maslahat berish",
+                       "Давать короткий мотивирующий совет по истории выполнения привычки"),
+    "classifieds": _purpose("E'lon sarlavhasi va tavsifini aniqroq va jozibaliroq qilib qayta yozish",
+                            "Переписывать заголовок и описание объявления понятнее и привлекательнее"),
+    "flashcards": _purpose("So'z uchun tarjima va bitta misol gap yaratish",
+                           "Создавать для слова перевод и один пример предложения"),
+    "inventory": _purpose("Mahsulot qoldig'i va sarf tarixidan qachon qayta buyurtma berish kerakligini taxmin qilish",
+                          "Оценивать по остатку и истории расхода, когда нужно сделать повторный заказ"),
+    "tickets": _purpose("Yordam so'rovi matnidan toifa va ustuvorlikni (past/o'rta/yuqori) aniqlash",
+                        "Определять по тексту заявки категорию и приоритет (низкий/средний/высокий)"),
+    "clinic_queue": _purpose("Bemor shikoyatidan qaysi mutaxassisga yozilish kerakligini taklif qilish (tashxis emas)",
+                             "Подсказывать по жалобе пациента, к какому специалисту записаться (не диагноз)"),
+    "tournament": _purpose("O'yin natijalaridan turnir bo'yicha qisqa sharh yozish",
+                           "Писать короткий обзор турнира по результатам матчей"),
+    "rental": _purpose("Ijara obyekti xususiyatlaridan e'lon tavsifini yozish",
+                       "Писать описание объявления по характеристикам объекта аренды"),
+}
+
+
+def _ai_endpoint() -> dict:
+    return _ep(AI_ENDPOINT_ID, "POST", "/api/ai/assist", auth=True, request={"text": "str"},
+               response={"result": "str", "mock": "bool"})
+
+
+def ai_owner_areas(blueprint: dict) -> tuple:
+    return _AI_OWNER_AREAS.get(blueprint.get("backend_family"), ())
+
+
+def add_ai_feature(blueprint: dict, members: list[dict]) -> dict:
+    """The same blueprint plus the AI endpoint, its backend file and purpose — only for a web blueprint whose team
+    has a member at Advanced in the backend's own course. Idempotent; returns a new dict, never mutates the input."""
+    if blueprint.get("kind") == "bot" or "ai" in blueprint or blueprint.get("theme") not in AI_PURPOSES:
+        return blueprint
+    areas = ai_owner_areas(blueprint)
+    if not any((m.get("area_levels") or {}).get(a) == "Advanced" for m in members for a in areas):
+        return blueprint
+    bp = copy.deepcopy(blueprint)
+    family = bp["backend_family"]
+    purpose = AI_PURPOSES[bp["theme"]]
+    bp["endpoints"].append(_ai_endpoint())
+    bp["files"]["backend"].append(_AI_FILES[family])
+    bp["ai"] = {"endpoint": AI_ENDPOINT_ID, "file": _AI_FILES[family], "areas": list(areas),
+                "purpose_uz": purpose["uz"], "purpose_ru": purpose["ru"]}
+    return bp

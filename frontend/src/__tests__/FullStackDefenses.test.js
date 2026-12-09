@@ -50,12 +50,13 @@ test('lists open defense with random file link', async () => {
   expect(screen.getByLabelText("Jonli o'zgartirish")).toBeInTheDocument();
   expect(screen.getByLabelText('Algoritmlar')).toBeInTheDocument();
   expect(screen.getByLabelText('Accessibility')).toBeInTheDocument();
+  expect(screen.getByLabelText('Userbot ishlaydi (Telethon/Pyrogram)')).toBeInTheDocument();
 });
 
 test('approve sends all four checks true', async () => {
   render(<FullStackDefenses />);
   await screen.findByText('Aziz Aliyev');
-  ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility']
+  ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility', 'Userbot ishlaydi (Telethon/Pyrogram)']
     .forEach(l => fireEvent.click(screen.getByLabelText(l)));
   fireEvent.click(screen.getByRole('button', { name: 'Tasdiqlash' }));
   await waitFor(() => expect(posts()).toHaveLength(1));
@@ -63,12 +64,22 @@ test('approve sends all four checks true', async () => {
   expect(url).toBe('http://test/api/v1/fullstack/teacher/defenses/7/decide');
   expect(JSON.parse(body)).toEqual(expect.objectContaining({
     decision: 'approve',
-    checks: { explain_code: true, live_change: true, algorithms: true, accessibility: true },
+    checks: { explain_code: true, live_change: true, algorithms: true, accessibility: true, userbot: true },
     notes: {},
   }));
 });
 
-const LABELS = ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility'];
+const LABELS = ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility',
+  'Userbot ishlaydi (Telethon/Pyrogram)'];
+
+test('approve stays disabled until the userbot check is ticked', async () => {
+  render(<FullStackDefenses />);
+  await screen.findByText('Aziz Aliyev');
+  LABELS.slice(0, 4).forEach(l => fireEvent.click(screen.getByLabelText(l)));
+  expect(screen.getByRole('button', { name: 'Tasdiqlash' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Userbot ishlaydi (Telethon/Pyrogram)'));
+  expect(screen.getByRole('button', { name: 'Tasdiqlash' })).not.toBeDisabled();
+});
 
 test('all four ticked: Rad etish is disabled and does not post', async () => {
   render(<FullStackDefenses />);

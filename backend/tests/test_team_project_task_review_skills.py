@@ -96,3 +96,33 @@ async def test_review_prompt_carries_repo_facts(db_session, submitted_task):  # 
         await review_task_submission(db_session, task.id)
     prompt = review.call_args.args[0]
     assert "REPO FAKTLARI" in prompt and "Dockerfile" in prompt and "success" in prompt
+
+
+async def test_committed_env_file_warns_but_keeps_the_grade(db_session, submitted_task):  # noqa: F811
+    task = submitted_task
+    review = AsyncMock(return_value=("raw", _PARSED, "mock", 1))
+    confirm = AsyncMock(return_value=("raw", {"confirmed": ["ai"]}, "mock", 1))
+    snap = {**_snapshot(["backend/app.py", "backend/ai_service.py", ".env"]),
+            "content_text": "### backend/ai_service.py\n```\nfrom openai import OpenAI\n```"}
+    with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=snap)), \
+         patch.object(module, "call_chain", new=review), \
+         patch.object(skill_signals, "call_chain", new=confirm):
+        result = await review_task_submission(db_session, task.id)
+
+    assert result["success"] is True
+    await db_session.refresh(task)
+    assert task.status == TaskStatus.approved and task.ai_score == 90       # the grade is untouched
+    data = json.loads(task.skills_json)
+    assert "ai" in data["detected"] and "ai" not in data["confirmed"]
+    fb = json.loads(task.ai_feedback_json)
+    assert len(fb["warnings"]) == 1 and ".env" in fb["warnings"][0] and len(fb["warnings_ru"]) == 1
+
+
+async def test_clean_review_has_no_warnings(db_session, submitted_task):  # noqa: F811
+    task = submitted_task
+    with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=_snapshot(["backend/app.py"]))), \
+         patch.object(module, "call_chain", new=AsyncMock(return_value=("raw", _PARSED, "mock", 1))):
+        await review_task_submission(db_session, task.id)
+    await db_session.refresh(task)
+    fb = json.loads(task.ai_feedback_json)
+    assert fb["warnings"] == [] and fb["warnings_ru"] == []

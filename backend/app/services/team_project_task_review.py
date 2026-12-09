@@ -18,7 +18,7 @@ from app.services.github_repo_service import (
     fetch_github_snapshot, fetch_zip_snapshot, parse_github_url,
 )
 from app.services.grok_ai_client import call_chain, parse_ai_json
-from app.services.skill_signals import evaluate_skills, repo_facts
+from app.services.skill_signals import evaluate_skills, repo_facts, secret_warnings
 from app.utils.datetime_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -407,9 +407,14 @@ async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
     if any(not r["met"] for r in criteria_results) or contract_violations:
         approved = False
 
+    # Committed secrets (a real .env, an API key in the code): a warning only — the grade is untouched, the
+    # AI skill is simply not confirmed (skill_signals.evaluate_skills).
+    warnings_uz, warnings_ru = secret_warnings(skills.get("secret_leaks") or [])
     task.ai_score = score
     task.skills_json = json.dumps(skills)
     task.ai_feedback_json = json.dumps({
+        "warnings": warnings_uz,
+        "warnings_ru": warnings_ru,
         "criteria_results": criteria_results,
         "contract_violations": contract_violations,
         "feedback": _as_text(parsed.get("feedback")),

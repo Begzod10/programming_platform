@@ -8,8 +8,10 @@ const CHECKS = [
     ['live_change', "Jonli o'zgartirish", 'Живое изменение'],
     ['algorithms', 'Algoritmlar', 'Алгоритмы'],
     ['accessibility', 'Accessibility', 'Доступность'],
+    // requirement "userbot": the student shows their own Telethon/Pyrogram userbot live
+    ['userbot', 'Userbot ishlaydi (Telethon/Pyrogram)', 'Userbot работает (Telethon/Pyrogram)'],
 ];
-const EMPTY_CHECKS = { explain_code: false, live_change: false, algorithms: false, accessibility: false };
+const EMPTY_CHECKS = Object.fromEntries(CHECKS.map(([key]) => [key, false]));
 
 const fmtDate = (v, ru) => {
     if (!v) return '';
