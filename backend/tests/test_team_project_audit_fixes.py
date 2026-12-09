@@ -153,7 +153,9 @@ async def test_student_code_is_wrapped_in_student_input_tag(db_session, submitte
 
 # ── submit_task guards ───────────────────────────────────────────────────────
 
-async def _submit(async_client, headers, team, task, url="https://github.com/acme/repo"):
+async def _submit(async_client, headers, team, task, url=None):
+    # unique per call: the same repo handed in by another team is refused
+    url = url or f"https://github.com/acme/repo-{uuid.uuid4().hex[:8]}"
     with patch("app.api.v1.endpoints.team_project.review_task_submission",
                new=AsyncMock(return_value={"success": False, "reason": "mock"})):
         return await async_client.post(

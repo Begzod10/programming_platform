@@ -246,17 +246,19 @@ async def test_submit_task_succeeds_without_crashing(async_client, db_session, t
         u for sid, u in zip(fx["student_ids"], fx["student_usernames"]) if sid == submitter_id
     )
 
+    # unique per run: the same repo handed in by another team is refused
+    repo = f"https://github.com/acme/repo-{uuid.uuid4().hex[:8]}"
     with patch(
         "app.api.v1.endpoints.team_project.review_task_submission",
         new=AsyncMock(return_value={"success": False, "reason": "skipped in test"}),
     ):
         resp = await async_client.post(
             f"{BASE}/teams/{team_a.id}/tasks/{task.id}/submit",
-            json={"submission_url": "https://github.com/acme/repo"},
+            json={"submission_url": repo},
             headers=fx["student_headers"][submitter_username],
         )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["submission_url"] == "https://github.com/acme/repo"
+    assert resp.json()["submission_url"] == repo
 
 
 # ── 3. reassign_task ownership check ────────────────────────────────────────
@@ -780,7 +782,7 @@ async def test_submit_after_deadline_is_accepted_as_a_late_submission(
     team, task, student_headers = await _team_with_task(
         db_session, fx, status=TaskStatus.assigned, deadline_at=utcnow() - timedelta(days=1))
     submit_url = f"{BASE}/teams/{team.id}/tasks/{task.id}/submit"
-    payload = {"submission_url": "https://github.com/acme/repo"}
+    payload = {"submission_url": f"https://github.com/acme/late-{uuid.uuid4().hex[:8]}"}
     review = AsyncMock(return_value={"success": False, "reason": "skipped"})
 
     with patch("app.api.v1.endpoints.team_project.review_task_submission", new=review):

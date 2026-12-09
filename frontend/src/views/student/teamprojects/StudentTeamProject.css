@@ -126,6 +126,9 @@
 .stp-review-failed { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,.08); }
 .stp-review-failed p { margin:0; font-size:.8rem; color:var(--stp-red); }
 .stp-review-failed .stp-btn { align-self:flex-start; }
+.stp-switcher { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 14px; }
+.stp-switcher-tab { padding:6px 12px; border-radius:999px; border:1px solid rgba(255,255,255,.14); background:transparent; color:var(--stp-muted); font-size:.82rem; cursor:pointer; }
+.stp-switcher-tab--active { color:var(--stp-ink); border-color:var(--stp-cyan); background:rgba(34,211,238,.12); }
 
 /* ── buttons ── */
 .stp-btn { cursor:pointer; font-size:.86rem; font-weight:700; border-radius:11px; padding:11px 18px; border:none;

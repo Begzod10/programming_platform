@@ -165,8 +165,10 @@ class MyTeamProjectRead(BaseModel):
 
 
 class TaskSubmitBody(BaseModel):
-    submission_url: Optional[str] = None
-    submission_files: Optional[str] = None
+    # 255 = TeamProjectTask.submission_url's column size (a longer value
+    # used to pass validation and then fail at the database).
+    submission_url: Optional[str] = Field(None, max_length=255)
+    submission_files: Optional[str] = Field(None, max_length=255)
 
 
 class ReassignBody(BaseModel):
@@ -174,8 +176,9 @@ class ReassignBody(BaseModel):
 
 
 class FinalizeBody(BaseModel):
-    github_url: Optional[str] = None
-    live_demo_url: Optional[str] = None
+    # Project.github_url / live_demo_url are String(255).
+    github_url: Optional[str] = Field(None, max_length=255)
+    live_demo_url: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
 
 

@@ -10,12 +10,16 @@ import TeamProjectHistory from './TeamProjectHistory';
 import TeamContractCard from './TeamContractCard';
 import UnmetLessons from '../../../components/teamprojects/UnmetLessons';
 import FormatWarnings from '../../../components/formatwarnings/FormatWarnings';
+import { localizeTeamProjectError } from './teamProjectErrors';
 import './StudentTeamProject.css';
 
 // Matches the two shapes api/search/base.js's request() wrapper can reject
 // with (see TeacherTeamGame.js for the same pattern elsewhere in this app).
-function getBackendErrorMessage(e, fallback) {
-    return e?.response?.data?.error?.message || e?.response?.data?.detail || fallback;
+// A 422's `detail` is an array of objects, not text — use the fallback then.
+function getBackendErrorMessage(e, ru, fallback) {
+    const detail = e?.response?.data?.detail;
+    const msg = e?.response?.data?.error?.message || (typeof detail === 'string' ? detail : null);
+    return msg ? localizeTeamProjectError(msg, ru) : fallback;
 }
 
 const STATUS_LABELS = (ru) => ({
@@ -268,6 +272,7 @@ const StudentTeamProject = () => {
     const { lang } = useTranslation();
     const ru = lang === 'ru';
     const [entries, setEntries] = useState([]);
+    const [selectedTeamId, setSelectedTeamId] = useState(null);
     const [loading, setLoading] = useState(true);
     const [submittingId, setSubmittingId] = useState(null);
     const [finalizing, setFinalizing] = useState(false);
@@ -291,7 +296,7 @@ const StudentTeamProject = () => {
             setEntries(Array.isArray(data) ? data : []);
         } catch (e) {
             if (!loadedOnce.current) setEntries([]);
-            setError(getBackendErrorMessage(e, ru ? 'Не удалось загрузить данные. Обновите страницу.' : "Ma'lumotlarni yuklab bo'lmadi. Sahifani yangilang."));
+            setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось загрузить данные. Обновите страницу.' : "Ma'lumotlarni yuklab bo'lmadi. Sahifani yangilang."));
         } finally {
             loadedOnce.current = true;
             setLoading(false);
@@ -307,13 +312,14 @@ const StudentTeamProject = () => {
     // (TaskCard's typed-but-unsubmitted URL, PeerRatings' picked stars)
     // keep their own local useState across a prop update; only a
     // remount would lose it, and nothing here causes one.
-    const myTeamId = entries[0]?.my_team?.id;
+    // A student can be in several groups' team projects at once (newest
+    // first from /my). One is shown at a time; the switcher above the page
+    // picks which. Default: the newest, as before.
+    const current = entries.find(e => e.my_team?.id === selectedTeamId) || entries[0];
+    const myTeamId = current?.my_team?.id;
     const handleTeamWsMessage = useCallback((msg) => {
-        if (msg.type !== 'team_update') return;
-        setEntries(prev => {
-            if (!prev[0]) return prev;
-            return [{ ...prev[0], my_team: msg.data }, ...prev.slice(1)];
-        });
+        if (msg.type !== 'team_update' || !msg.data) return;
+        setEntries(prev => prev.map(e => (e.my_team?.id === msg.data.id ? { ...e, my_team: msg.data } : e)));
     }, []);
     useSessionSocket(myTeamId, null, null, handleTeamWsMessage, 'team-projects/teams');
 
@@ -322,7 +328,7 @@ const StudentTeamProject = () => {
     // with no signal ratings exist (see PeerRatings' initialRatings).
     // ratingSubmitted flips true only once every teammate is covered,
     // matching submitRatings' own all-or-nothing submit.
-    const myTeamStatus = entries[0]?.my_team?.status;
+    const myTeamStatus = current?.my_team?.status;
     useEffect(() => {
         if (!myTeamId || !(myTeamStatus === 'submitted' || myTeamStatus === 'reviewed')) return;
         let cancelled = false;
@@ -337,7 +343,7 @@ const StudentTeamProject = () => {
                 );
                 setMyRatings(map);
                 setMyRatingsLoaded(true);
-                const team = entries[0]?.my_team;
+                const team = current?.my_team;
                 const teammateIds = (team?.members || []).filter(m => m.student_id !== meId).map(m => m.student_id);
                 if (teammateIds.length > 0 && teammateIds.every(id => map[id])) {
                     setRatingSubmitted(true);
@@ -359,7 +365,7 @@ const StudentTeamProject = () => {
     }, []);
 
     const submitTask = async (taskId, url) => {
-        const entry = entries[0];
+        const entry = current;
         if (!entry) return;
         setSubmittingId(taskId);
         setError(null);
@@ -370,7 +376,7 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
-            setError(getBackendErrorMessage(e, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
+            setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
         } finally {
             setSubmittingId(null);
         }
@@ -382,7 +388,7 @@ const StudentTeamProject = () => {
     // upload_task_zip's docstring on why that logic isn't duplicated here
     // either). A student without a GitHub repo can attach a ZIP instead.
     const submitTaskFile = async (taskId, file) => {
-        const entry = entries[0];
+        const entry = current;
         if (!entry) return;
         setSubmittingId(taskId);
         setError(null);
@@ -401,7 +407,7 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
-            setError(getBackendErrorMessage(e, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
+            setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
         } finally {
             setSubmittingId(null);
         }
@@ -409,7 +415,7 @@ const StudentTeamProject = () => {
 
     const [retryingId, setRetryingId] = useState(null);
     const retryReview = async (taskId) => {
-        const entry = entries[0];
+        const entry = current;
         if (!entry) return;
         setRetryingId(taskId);
         setError(null);
@@ -420,7 +426,7 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
-            setError(getBackendErrorMessage(e, ru ? 'Не удалось запустить проверку' : "Tekshiruvni boshlab bo'lmadi"));
+            setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось запустить проверку' : "Tekshiruvni boshlab bo'lmadi"));
         } finally {
             setRetryingId(null);
         }
@@ -436,7 +442,7 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
-            setError(getBackendErrorMessage(e, ru ? 'Не удалось завершить проект' : "Loyihani yakunlab bo'lmadi"));
+            setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось завершить проект' : "Loyihani yakunlab bo'lmadi"));
         } finally {
             setFinalizing(false);
         }
@@ -452,7 +458,7 @@ const StudentTeamProject = () => {
             );
             setRatingSubmitted(true);
         } catch (e) {
-            setError(getBackendErrorMessage(e, ru ? 'Не удалось отправить оценки' : "Baholarni yuborib bo'lmadi"));
+            setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить оценки' : "Baholarni yuborib bo'lmadi"));
         } finally {
             setRatingSubmitting(false);
         }
@@ -494,7 +500,7 @@ const StudentTeamProject = () => {
         );
     }
 
-    const { my_team: team, my_role: role } = entries[0];
+    const { my_team: team, my_role: role } = current;
     const allApproved = team.tasks.length > 0 && team.tasks.every(t => t.status === 'approved');
 
     const initials = (n) => (n || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
@@ -508,6 +514,22 @@ const StudentTeamProject = () => {
                 <span>{ru ? 'Командный проект' : 'Jamoaviy loyiha'}</span>
                 <TeamProjectHistory ru={ru} />
             </div>
+
+            {entries.length > 1 && (
+                <div className="stp-switcher" role="tablist" aria-label={ru ? 'Ваши командные проекты' : 'Jamoaviy loyihalaringiz'}>
+                    {entries.map(e => (
+                        <button
+                            key={e.my_team.id}
+                            role="tab"
+                            aria-selected={e.my_team.id === team.id}
+                            className={`stp-switcher-tab${e.my_team.id === team.id ? ' stp-switcher-tab--active' : ''}`}
+                            onClick={() => { setSelectedTeamId(e.my_team.id); setRatingSubmitted(false); setMyRatings({}); setMyRatingsLoaded(false); setFinalUrl(''); }}
+                        >
+                            {e.my_team.project_title || e.my_team.name}
+                        </button>
+                    ))}
+                </div>
+            )}
 
             <div className="stp-header">
                 <span className="stp-header-glow" aria-hidden="true" />
