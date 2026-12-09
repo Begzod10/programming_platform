@@ -26,6 +26,7 @@ from sqlalchemy import or_, select  # noqa: E402
 from app.models.team_project import TaskStatus, TeamProjectTask  # noqa: E402
 from app.services.github_repo_service import fetch_github_snapshot, fetch_zip_snapshot  # noqa: E402
 from app.services.skill_signals import detect_skill_signals, evaluate_skills  # noqa: E402
+from app.services.team_project_task_review import _team_blueprint  # noqa: E402
 
 
 async def _snapshot(task: TeamProjectTask) -> dict:
@@ -62,7 +63,8 @@ async def backfill(db, *, apply: bool, limit: Optional[int] = None,
         paths = snapshot.get("all_paths") or snapshot.get("files_included") or []
         row["detected"] = detect_skill_signals(paths, snapshot.get("content_text") or "")
         if apply:
-            skills = await evaluate_skills(snapshot, source="backfill")
+            skills = await evaluate_skills(snapshot, source="backfill",
+                                           blueprint=await _team_blueprint(db, task.team_id))
             task.skills_json = json.dumps(skills)
             await db.commit()
             row["confirmed"], row["written"] = skills["confirmed"], True

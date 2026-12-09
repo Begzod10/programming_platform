@@ -176,8 +176,8 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
     s, _ = await _setup(async_client, db_session)
     reqs = await fc.compute_requirements(db_session, s)
     assert len(reqs) == 15
-    assert sum(1 for r in reqs if r["locked"]) == 5
-    assert {r["key"] for r in reqs if r["locked"]} == {"react_ts", "openapi", "ai", "userbot", "git_workflow"}
+    assert sum(1 for r in reqs if r["locked"]) == 4
+    assert {r["key"] for r in reqs if r["locked"]} == {"react_ts", "ai", "userbot", "git_workflow"}
     for r in reqs:
         if r["locked"]:
             assert r["done"] is False and r["progress"] == "" and r["evidence"] == []
@@ -200,6 +200,7 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
     ("tests", ["tests"]),
     ("db_design", ["migrations"]),
     ("docker_ci", ["docker", "ci"]),
+    ("openapi", ["openapi"]),
 ])
 async def test_skill_requirement_needs_one_qualifying_task(async_client, db_session, key, skills):
     s, t = await _setup(async_client, db_session)

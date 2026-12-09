@@ -6,7 +6,9 @@
 2. `confirm_skills(snapshot, detected)` — a short AI call: is each detected skill
    really used (a real test, a working Dockerfile), not an empty file? Only tags the
    AI confirms AND that were detected survive.
-3. `ci` is never judged by the AI: it is confirmed only when the repo has a
+3. `openapi` is never judged by the AI either: the spec file (openapi.yaml / Postman collection)
+   must describe every endpoint of the team's blueprint (see openapi_check).
+4. `ci` is never judged by the AI: it is confirmed only when the repo has a
    workflow file and its latest GitHub Actions run concluded "success".
 
 The result is stored on the task as `skills_json`
@@ -20,10 +22,11 @@ import re
 from typing import Iterable, Optional
 
 from app.services.grok_ai_client import call_chain, parse_ai_json
+from app.services.openapi_check import check_spec, is_spec_path
 
 logger = logging.getLogger(__name__)
 
-SKILL_TAGS = ("css_framework", "tests", "migrations", "docker", "ci_config")
+SKILL_TAGS = ("css_framework", "tests", "migrations", "docker", "ci_config", "openapi_spec")
 _AI_TAGS = ("css_framework", "tests", "migrations", "docker")   # ci is decided by GitHub Actions
 _CONFIRM_TIMEOUT_S = 40
 
@@ -71,7 +74,9 @@ def _matching_paths(paths: list[str], tag: str) -> list[str]:
 def detect_skill_signals(paths: Iterable, content_text: str = "") -> list[str]:
     """Sorted skill tags the file list (and, for CSS frameworks, the code) shows."""
     clean = _clean_paths(paths)
-    tags = {tag for tag in SKILL_TAGS if _matching_paths(clean, tag)}
+    tags = {tag for tag in SKILL_TAGS if tag in _PATH_RULES and _matching_paths(clean, tag)}
+    if any(is_spec_path(p) for p in clean):
+        tags.add("openapi_spec")
     if "css_framework" not in tags and _CSS_CONTENT.search(content_text or ""):
         tags.add("css_framework")
     return sorted(tags)
@@ -125,15 +130,48 @@ async def confirm_skills(snapshot: dict, detected: list[str]) -> list[str]:
     return [t for t in tags if t in said]
 
 
-async def evaluate_skills(snapshot: dict, source: str = "review") -> dict:
-    """{"detected", "confirmed", "ci_conclusion", "source"} for one submission snapshot."""
+async def evaluate_skills(snapshot: dict, source: str = "review", blueprint: Optional[dict] = None) -> dict:
+    """{"detected", "confirmed", "ci_conclusion", "openapi_missing", "source"} for one submission snapshot.
+    `blueprint` is the team's API contract; without it the OpenAPI spec cannot be checked."""
     detected = detect_skill_signals(_snapshot_paths(snapshot), snapshot.get("content_text") or "")
     confirmed = await confirm_skills(snapshot, detected)
     ci_conclusion: Optional[str] = snapshot.get("ci_conclusion")
     if "ci_config" in detected and ci_conclusion == "success":
         confirmed.append("ci")
-    return {"detected": detected, "confirmed": sorted(confirmed),
-            "ci_conclusion": ci_conclusion, "source": source}
+    openapi_missing = None
+    if snapshot.get("spec_text") and blueprint:
+        result = check_spec(snapshot["spec_text"], blueprint)
+        openapi_missing = result["missing"]
+        if result["ok"]:
+            confirmed.append("openapi")
+    return {"detected": detected, "confirmed": sorted(confirmed), "ci_conclusion": ci_conclusion,
+            "openapi_missing": openapi_missing, "source": source}
+
+
+_FACT_LABELS = {"docker": "Docker", "ci_config": "CI", "tests": "testlar", "migrations": "migratsiyalar",
+                "css_framework": "CSS freymvork"}
+
+
+def repo_facts(snapshot: dict, blueprint: Optional[dict] = None) -> str:
+    """One prompt block of deterministic facts about files the reviewer may not see in the
+    byte-capped snapshot (Dockerfile, CI result, OpenAPI coverage, test files). '' if none."""
+    paths = _clean_paths(_snapshot_paths(snapshot))
+    lines = []
+    for tag, label in _FACT_LABELS.items():
+        found = _matching_paths(paths, tag)
+        if found:
+            lines.append(f"- {label}: {', '.join(found[:8])}")
+    if any(p.startswith(".github/workflows/") for p in paths):
+        conclusion = snapshot.get("ci_conclusion") or "noma'lum"
+        lines.append(f"- oxirgi GitHub Actions natijasi: {conclusion}")
+    if snapshot.get("spec_text") and blueprint:
+        missing = check_spec(snapshot["spec_text"], blueprint)["missing"]
+        lines.append("- API spec shartnomaga to'liq mos" if not missing
+                     else f"- API spec'da yetishmaydigan endpointlar: {', '.join(missing[:10])}")
+    if not lines:
+        return ""
+    return ("REPO FAKTLARI (avtomatik, aniq — quyidagi fayllar repoda BOR, kod blokida ko'rinmasa ham; "
+            "mezonlarni shu faktlar asosida ham baholang):\n" + "\n".join(lines))
 
 
 def confirmed_skills(skills_json: Optional[str]) -> set[str]:

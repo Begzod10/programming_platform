@@ -34,7 +34,7 @@ def all_done(monkeypatch):
         return fc.RequirementResult(True, "ok", [])
     reqs = [fc.Requirement(r.key, r.title_uz, r.title_ru, False, ok)
             for r in fc.REQUIREMENTS if not r.locked]
-    assert len(reqs) == 10
+    assert len(reqs) == 11
     monkeypatch.setattr(fc, "REQUIREMENTS", reqs)
 
 
@@ -72,7 +72,7 @@ async def test_request_goes_to_latest_team_project_teacher(async_client, db_sess
     assert body["teacher_id"] == tb and body["status"] == REQUESTED
     row = (await db_session.execute(
         select(FullStackDefense).where(FullStackDefense.id == body["id"]))).scalar_one()
-    assert len(json.loads(row.requirements_snapshot_json)) == 10
+    assert len(json.loads(row.requirements_snapshot_json)) == 11
     notes = (await db_session.execute(
         select(Notification).where(Notification.student_id == tb,
                                    Notification.type == "fullstack_defense"))).scalars().all()

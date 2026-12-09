@@ -18,7 +18,7 @@ from app.services.github_repo_service import (
     fetch_github_snapshot, fetch_zip_snapshot, parse_github_url,
 )
 from app.services.grok_ai_client import call_chain, parse_ai_json
-from app.services.skill_signals import evaluate_skills
+from app.services.skill_signals import evaluate_skills, repo_facts
 from app.utils.datetime_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -216,6 +216,18 @@ JAVOB FORMATI — faqat quyidagi JSON:
 """
 
 
+async def _team_blueprint(db: AsyncSession, team_id: int) -> Optional[dict]:
+    """The team's API contract (stored when the plan was generated), for the OpenAPI check."""
+    raw = (await db.execute(
+        select(TeamProjectTeam.shared_contract_json).where(TeamProjectTeam.id == team_id)
+    )).scalar_one_or_none()
+    try:
+        data = json.loads(raw) if raw else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 async def review_task_submission(db: AsyncSession, task_id: int) -> dict:
     task = (await db.execute(
         select(TeamProjectTask).where(TeamProjectTask.id == task_id)
@@ -324,6 +336,10 @@ async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
         if fact_notes:
             lines.append("ESLATMA: " + "; ".join(fact_notes))
         code_block = "\n" + "\n".join(lines) + "\n" + code_block
+    blueprint = await _team_blueprint(db, task.team_id)
+    facts = "" if code_unreadable else repo_facts(snapshot, blueprint)
+    if facts:
+        code_block = "\n" + facts + "\n" + code_block
     prompt = _build_task_review_prompt(task, code_block)
     submitted_at_before = task.submitted_at
 
@@ -355,7 +371,7 @@ async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
     if code_unreadable:
         skills = {"detected": [], "confirmed": [], "ci_conclusion": None, "source": "review"}
     else:
-        skills = await evaluate_skills(snapshot)
+        skills = await evaluate_skills(snapshot, blueprint=blueprint)
 
     # The AI call can take a minute+. If the task was resubmitted, reassigned,
     # deleted or given a teacher verdict meanwhile, this result is stale —

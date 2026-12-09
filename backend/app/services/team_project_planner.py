@@ -657,6 +657,57 @@ _MOCK_CRITERIA = (
 )
 
 
+# Full Stack certificate (phase 2): Advanced work also proves Docker + CI, an OpenAPI contract,
+# automated tests and DB migrations. Only for `required_level == "Advanced"` tasks — the certificate
+# counts nothing else, and Beginner/Intermediate pieces stay as hard as before.
+_SKELETON_EXTRA_FILES = ("Dockerfile", ".github/workflows/ci.yml")
+_OPENAPI_FILE = "openapi.yaml"
+_DOCKER_CRITERIA = (
+    "Dockerfile bog'liqliklarni o'rnatadi va server (bot)ni ishga tushirish buyrug'i (CMD) bor",
+    "Dockerfile устанавливает зависимости и содержит команду запуска сервера (бота) (CMD)",
+)
+_CI_CRITERIA = (
+    ".github/workflows/ci.yml har push'da bog'liqliklarni o'rnatib testlarni ishga tushiradi",
+    ".github/workflows/ci.yml при каждом push устанавливает зависимости и запускает тесты",
+)
+_OPENAPI_CRITERIA = (
+    "openapi.yaml (OpenAPI 3) shartnomadagi BARCHA endpointlarni (method + path, so'rov va javob shakli) tavsiflaydi",
+    "openapi.yaml (OpenAPI 3) описывает ВСЕ эндпоинты контракта (method + path, формы запроса и ответа)",
+)
+_TEST_FRAMEWORK = {"express": ("Jest + supertest", "Jest + supertest")}
+_MIGRATION_CRITERIA = (
+    "Baza sxemasi migratsiyalar bilan yaratiladi (Django migrations / Alembic / Flask-Migrate), repoda migratsiya fayllari bor",
+    "Схема базы создаётся миграциями (Django migrations / Alembic / Flask-Migrate), файлы миграций есть в репозитории",
+)
+_MODEL_FILES = ("models.py",)
+
+
+def _tests_criteria(blueprint: dict) -> tuple[str, str]:
+    uz_fw, ru_fw = _TEST_FRAMEWORK.get(blueprint.get("backend_family"), ("pytest", "pytest"))
+    return (f"Kamida 3 ta ma'noli avtomatik test ({uz_fw}) shu vazifa kodini (endpoint/handlerlarini) tekshiradi",
+            f"Минимум 3 осмысленных автотеста ({ru_fw}) проверяют код этой задачи (эндпоинты/хендлеры)")
+
+
+def _augment_fullstack(task: dict, files: list[str], is_owner: bool, blueprint: dict, add) -> None:
+    if task.get("required_level") != "Advanced":
+        return
+    is_bot = blueprint.get("kind") == "bot"
+    contract = task.setdefault("interface_contract", {})
+    if is_owner:
+        extra = list(_SKELETON_EXTRA_FILES) + ([] if is_bot else [_OPENAPI_FILE])
+        owned = contract.setdefault("files", [])
+        owned.extend(f for f in extra if f not in owned)
+        add(task, *_DOCKER_CRITERIA)
+        add(task, *_CI_CRITERIA)
+        if not is_bot:
+            add(task, *_OPENAPI_CRITERIA)
+    code_dirs = ("bot/",) if is_bot else ("backend/",)
+    if any(f.startswith(code_dirs) and f.endswith((".py", ".js")) for f in files):
+        add(task, *_tests_criteria(blueprint))
+        if not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
+            add(task, *_MIGRATION_CRITERIA)
+
+
 def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> None:
     """Add the criteria the AI cannot be trusted to remember, in place and idempotently:
     the skeleton owner must leave run instructions; frontend pieces must work against the
@@ -684,6 +735,7 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
                 add(task, *_BOT_SKELETON_CRITERIA)
         if any(f.startswith("frontend/") for f in files) and not any(f.startswith("backend/") for f in files):
             add(task, *_MOCK_CRITERIA)
+        _augment_fullstack(task, files, task.get("assign_to_member_index") == owner_member, blueprint, add)
 
 
 def validate_plan(plan: dict, members_summary: list[dict], *, require_level_match: bool = False,

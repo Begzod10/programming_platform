@@ -33,6 +33,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import settings
+from app.services.openapi_check import MAX_SPEC_BYTES, is_spec_path
 
 
 PROJECTS_UPLOAD_DIR = Path(settings.UPLOAD_DIR) / "projects"
@@ -202,6 +203,41 @@ async def _ci_conclusion(client: httpx.AsyncClient, owner: str, repo: str, branc
     return (runs[0].get("conclusion") or None) if runs and isinstance(runs[0], dict) else None
 
 
+def _spec_path(paths: list[str]) -> Optional[str]:
+    """The API spec file (openapi.yaml / swagger / Postman collection), shallowest first."""
+    found = [p for p in paths if is_spec_path(p) and "node_modules/" not in p]
+    return min(found, key=lambda p: (p.count("/"), p)) if found else None
+
+
+async def _spec_text(client: httpx.AsyncClient, owner: str, repo: str, branch: str,
+                     paths: list[str]) -> Optional[str]:
+    """Text of the repo's API spec file (one Contents API call), or None. Full Stack "OpenAPI" requirement."""
+    path = _spec_path(paths)
+    if path is None:
+        return None
+    try:
+        resp = await _gh_get(client, f"https://api.github.com/repos/{owner}/{repo}/contents/{path}?ref={branch}")
+        if resp.status_code != 200:
+            return None
+        body = resp.json() or {}
+        if body.get("encoding") != "base64":
+            return None
+        return base64.b64decode(body.get("content", "")).decode("utf-8", errors="replace")[:MAX_SPEC_BYTES]
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def _zip_spec_text(zf: zipfile.ZipFile, entries) -> Optional[str]:
+    by_name = {zi.filename: zi for zi in entries}
+    path = _spec_path(list(by_name))
+    if path is None or by_name[path].file_size > MAX_SPEC_BYTES:
+        return None
+    try:
+        return zf.read(by_name[path]).decode("utf-8", errors="replace")
+    except (zipfile.BadZipFile, KeyError, RuntimeError):
+        return None
+
+
 async def github_repo_is_missing(github_url: str) -> bool:
     """True only when GitHub says the repo does not exist or is private (404 for an anonymous reader).
     Everything else (rate limit, GitHub outage, timeout, no network) is "unknown" and returns False, so a
@@ -243,6 +279,7 @@ def _empty(error: str) -> dict:
         "files_included": [],
         "all_paths": [],
         "ci_conclusion": None,
+        "spec_text": None,
         "content_text": "",
         "truncated": False,
         "error": error,
@@ -409,6 +446,7 @@ async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> d
                 return _empty("Repo is empty (no files)")
             all_paths = [e["path"] for e in entries][:MAX_ALL_PATHS]
             ci_conclusion = await _ci_conclusion(client, owner, repo, default_branch, all_paths)
+            spec_text = await _spec_text(client, owner, repo, default_branch, all_paths)
 
             # Filter, then select (flat priority, or directory-aware for capstones)
             candidates = [e for e in entries if not _should_skip(e["path"])]
@@ -468,6 +506,7 @@ async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> d
                 "files_included": included,
                 "all_paths": all_paths,
                 "ci_conclusion": ci_conclusion,
+                "spec_text": spec_text,
                 "content_text": "\n\n".join(blocks),
                 "truncated": truncated,
                 "error": None,
@@ -659,6 +698,7 @@ def fetch_zip_snapshot(project_files_url: str, *, capstone: bool = False) -> dic
                 "files_included": included,
                 "all_paths": [zi.filename for zi in entries][:MAX_ALL_PATHS],
                 "ci_conclusion": None,   # a ZIP never ran GitHub Actions
+                "spec_text": _zip_spec_text(zf, entries),
                 "content_text": "\n\n".join(blocks),
                 "truncated": truncated,
                 "error": None,

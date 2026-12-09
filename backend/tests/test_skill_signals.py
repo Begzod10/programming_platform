@@ -82,3 +82,36 @@ def test_confirmed_skills_reads_skills_json_safely():
     assert ss.confirmed_skills(None) == set()
     assert ss.confirmed_skills("not json") == set()
     assert ss.confirmed_skills(json.dumps({"confirmed": ["tests", 5]})) == {"tests"}
+
+
+# ── PR-B: OpenAPI spec checked against the team's blueprint (no AI) ──────────
+_BP = {"endpoints": [{"id": "a", "method": "GET", "path": "/api/items"}]}
+_SPEC = "openapi: 3.0.0\npaths:\n  /api/items:\n    get: {}\n"
+
+
+async def test_openapi_confirmed_when_spec_covers_blueprint():
+    snap = {"all_paths": ["openapi.yaml"], "content_text": "", "spec_text": _SPEC}
+    with patch.object(ss, "call_chain", AsyncMock()) as ai:
+        r = await ss.evaluate_skills(snap, blueprint=_BP)
+    ai.assert_not_called()
+    assert "openapi_spec" in r["detected"] and "openapi" in r["confirmed"]
+    assert r["openapi_missing"] == []
+
+
+async def test_openapi_not_confirmed_when_incomplete_or_no_blueprint():
+    snap = {"all_paths": ["openapi.yaml"], "content_text": "", "spec_text": "openapi: 3.0.0\npaths: {}\n"}
+    r = await ss.evaluate_skills(snap, blueprint=_BP)
+    assert "openapi" not in r["confirmed"] and r["openapi_missing"] == ["GET /api/items"]
+    r = await ss.evaluate_skills({**snap, "spec_text": _SPEC}, blueprint=None)
+    assert "openapi" not in r["confirmed"]
+
+
+def test_repo_facts_tell_the_reviewer_what_it_may_not_see():
+    snap = {"all_paths": ["Dockerfile", ".github/workflows/ci.yml", "openapi.yaml", "backend/tests/test_a.py",
+                          "backend/app.py"], "content_text": "", "ci_conclusion": "failure",
+            "spec_text": "openapi: 3.0.0\npaths: {}\n"}
+    text = ss.repo_facts(snap, _BP)
+    assert "Dockerfile" in text and ".github/workflows/ci.yml" in text and "failure" in text
+    assert "backend/tests/test_a.py" in text
+    assert "GET /api/items" in text                      # missing from the spec
+    assert ss.repo_facts({"all_paths": ["backend/app.py"], "content_text": ""}, _BP) == ""

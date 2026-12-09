@@ -66,3 +66,33 @@ async def test_skill_confirmation_failure_does_not_break_review(db_session, subm
     assert task.status == TaskStatus.approved
     data = json.loads(task.skills_json)
     assert data["detected"] == ["tests"] and data["confirmed"] == []
+
+
+async def test_review_checks_openapi_against_the_team_blueprint(db_session, submitted_task):  # noqa: F811
+    from sqlalchemy import select
+    from app.models.team_project import TeamProjectTeam
+    task = submitted_task
+    team = (await db_session.execute(select(TeamProjectTeam).where(TeamProjectTeam.id == task.team_id))).scalar_one()
+    team.shared_contract_json = json.dumps({"endpoints": [{"id": "x", "method": "GET", "path": "/api/items"}]})
+    await db_session.commit()
+    snap = {**_snapshot(["backend/app.py", "openapi.yaml"]),
+            "spec_text": "openapi: 3.0.0\npaths:\n  /api/items:\n    get: {}\n"}
+    with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=snap)), \
+         patch.object(module, "call_chain", new=AsyncMock(return_value=("raw", _PARSED, "mock", 1))), \
+         patch.object(skill_signals, "call_chain", new=AsyncMock()):
+        await review_task_submission(db_session, task.id)
+    await db_session.refresh(task)
+    data = json.loads(task.skills_json)
+    assert "openapi" in data["confirmed"] and data["openapi_missing"] == []
+
+
+async def test_review_prompt_carries_repo_facts(db_session, submitted_task):  # noqa: F811
+    task = submitted_task
+    review = AsyncMock(return_value=("raw", _PARSED, "mock", 1))
+    snap = _snapshot(["backend/app.py", "Dockerfile", ".github/workflows/ci.yml"], ci="success")
+    with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=snap)), \
+         patch.object(module, "call_chain", new=review), \
+         patch.object(skill_signals, "call_chain", new=AsyncMock(return_value=("r", {"confirmed": []}, "m", 1))):
+        await review_task_submission(db_session, task.id)
+    prompt = review.call_args.args[0]
+    assert "REPO FAKTLARI" in prompt and "Dockerfile" in prompt and "success" in prompt
