@@ -118,3 +118,47 @@ test('does not link a non-http github_url', async () => {
   expect(screen.getByText('Cart page')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /Cart page/ })).not.toBeInTheDocument();
 });
+
+describe('Git workflow check', () => {
+  const gitReq = req({ key: 'git_workflow', title_uz: 'Git workflow', done: false, progress: '0/2' });
+
+  test('asks for a GitHub login on the profile when there is none', async () => {
+    mockRequest.mockResolvedValue(me({ requirements: [gitReq], github_username: null }));
+    render(<FullStackRoadmap />);
+    const link = await screen.findByRole('link', { name: /GitHub login/i });
+    expect(link).toHaveAttribute('href', '/student/profile');
+    expect(screen.queryByRole('button', { name: /GitHub'ni tekshirish/ })).not.toBeInTheDocument();
+  });
+
+  test('runs the check, shows per-team problems and reloads', async () => {
+    mockRequest.mockImplementation((url, method) => {
+      if (method === 'POST') {
+        return Promise.resolve({ checked_at: '2026-12-10T10:00:00Z', teams: [
+          { team_id: 1, project_title: 'Shop', repo: 'https://github.com/x/y', error: 'Repo yopiq', prs: [] },
+        ] });
+      }
+      return Promise.resolve(me({ requirements: [gitReq], github_username: 'octo', git_checked_at: null }));
+    });
+    render(<FullStackRoadmap />);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub'ni tekshirish/ }));
+    expect(await screen.findByText(/Repo yopiq/)).toBeInTheDocument();
+    expect(mockRequest).toHaveBeenCalledWith('http://test/api/v1/fullstack/git-check', 'POST', '{}', {});
+    await waitFor(() => expect(mockRequest.mock.calls.filter(([, m]) => m === 'GET').length).toBe(2));
+  });
+
+  test('shows the server message when the check is refused (too soon)', async () => {
+    mockRequest.mockImplementation((url, method) => method === 'POST'
+      ? Promise.reject({ response: { data: { detail: '10 daqiqada bir marta' } } })
+      : Promise.resolve(me({ requirements: [gitReq], github_username: 'octo' })));
+    render(<FullStackRoadmap />);
+    fireEvent.click(await screen.findByRole('button', { name: /GitHub'ni tekshirish/ }));
+    expect(await screen.findByText(/10 daqiqada bir marta/)).toBeInTheDocument();
+  });
+
+  test('no panel when the requirement is already done', async () => {
+    mockRequest.mockResolvedValue(me({ requirements: [{ ...gitReq, done: true, progress: '2/2' }], github_username: 'octo' }));
+    render(<FullStackRoadmap />);
+    await screen.findByText('Git workflow');
+    expect(screen.queryByRole('button', { name: /GitHub'ni tekshirish/ })).not.toBeInTheDocument();
+  });
+});

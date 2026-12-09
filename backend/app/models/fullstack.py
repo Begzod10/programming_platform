@@ -5,7 +5,7 @@ Plain-string statuses (no DB enum), like code_task.py.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
@@ -55,3 +55,18 @@ class FullStackCertificate(Base):
     revoked_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     revoked_by_teacher_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("students.id", ondelete="SET NULL"), nullable=True)
+
+
+class FullStackGitCheck(Base):
+    """Cached GitHub PR/review check of one student in one team repo ("Git workflow" requirement).
+    result_json: {"login", "repo", "error", "prs": [{"number", "title", "url", "merged_at", "approved_by"}]}"""
+    __tablename__ = "fullstack_git_checks"
+    __table_args__ = (UniqueConstraint("student_id", "team_id", name="uq_fullstack_git_checks_student_team"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    student_id: Mapped[int] = mapped_column(
+        ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    team_id: Mapped[int] = mapped_column(
+        ForeignKey("team_project_teams.id", ondelete="CASCADE"), nullable=False, index=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    result_json: Mapped[str] = mapped_column(Text, nullable=False)

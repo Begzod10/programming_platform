@@ -4,15 +4,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import case, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_student, get_current_teacher, get_db
-from app.models.fullstack import FAILED, PASSED, REQUESTED, FullStackCertificate, FullStackDefense
+from app.models.fullstack import FAILED, PASSED, REQUESTED, FullStackCertificate, FullStackDefense, FullStackGitCheck
 from app.models.user import Student, UserRole
 from app.schemas.fullstack import (
-    DecideIn, DecideOut, DefenseOut, FullStackMe, RevokeIn, TeacherCertificateOut, TeacherDefenseOut, VerifyOut,
+    DecideIn, DecideOut, DefenseOut, FullStackMe, GitCheckOut, RevokeIn, TeacherCertificateOut, TeacherDefenseOut, VerifyOut,
 )
 from app.services import fullstack_certificate as fc
 from app.services.teacher_students import teacher_student_ids_subquery
@@ -68,7 +68,32 @@ async def my_roadmap(db: AsyncSession = Depends(get_db), student: Student = Depe
         retry_after=_retry_after(failed[0]) if failed else None,
         certificate=({"code": cert.code, "issued_at": cert.issued_at, "revoked": cert.revoked_at is not None}
                      if cert else None),
+        github_username=student.github_username,
+        git_checked_at=await _last_git_check(db, sid),
     )
+
+
+GIT_CHECK_EVERY = timedelta(minutes=10)   # GitHub API budget: one refresh per student per 10 minutes
+
+
+async def _last_git_check(db, student_id) -> Optional[datetime]:
+    last = (await db.execute(
+        select(func.max(FullStackGitCheck.checked_at)).where(FullStackGitCheck.student_id == student_id)
+    )).scalar_one_or_none()
+    return _aware(last)
+
+
+@router.post("/git-check", response_model=GitCheckOut)
+async def git_check(db: AsyncSession = Depends(get_db), student: Student = Depends(get_current_student)):
+    """Re-read merged + approved PRs from GitHub for every finished team ("Git workflow" requirement)."""
+    if not student.github_username:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Avval profilda GitHub loginingizni kiriting")
+    last = await _last_git_check(db, student.id)
+    if last and last + GIT_CHECK_EVERY > datetime.now(timezone.utc):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "GitHub tekshiruvi 10 daqiqada bir marta — birozdan keyin urinib ko'ring")
+    teams = await fc.refresh_git_checks(db, student)
+    return GitCheckOut(checked_at=datetime.now(timezone.utc), teams=teams)
 
 
 @router.post("/defense", response_model=DefenseOut, status_code=status.HTTP_201_CREATED)

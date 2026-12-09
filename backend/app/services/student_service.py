@@ -1,6 +1,7 @@
 from typing import Optional, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, delete, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from fastapi import HTTPException, status
 
@@ -12,7 +13,7 @@ from app.models.exercise import Exercise, ExerciseSubmission
 from app.models.lesson import Lesson, LessonCompletion
 from app.models.group import student_groups
 from app.schemas.user import UserUpdate
-from app.services import profile_sync
+from app.services import github_workflow_check, profile_sync
 from app.services.teacher_students import teacher_student_ids_subquery
 
 
@@ -434,11 +435,37 @@ class StudentService:
                 else:
                     fields.pop("phone")
 
+        if "github_username" in fields:
+            await self._prepare_github_username(student, fields)
+
         for field, value in fields.items():
             setattr(student, field, value)
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            raise HTTPException(status.HTTP_409_CONFLICT, "Bu GitHub login boshqa o'quvchiga tegishli")
         await self.db.refresh(student)
         return student
+
+    async def _prepare_github_username(self, student: Student, fields: dict) -> None:
+        """Validate a changed GitHub login: unique, and existing on GitHub (unless GitHub cannot
+        tell). A new login drops the cached Git-workflow checks made for the old one."""
+        from app.models.fullstack import FullStackGitCheck
+        login = fields["github_username"] or None
+        fields["github_username"] = login
+        if login == student.github_username:
+            fields.pop("github_username")
+            return
+        if login is not None:
+            taken = (await self.db.execute(
+                select(Student.id).where(Student.github_username == login, Student.id != student.id)
+            )).first()
+            if taken:
+                raise HTTPException(status.HTTP_409_CONFLICT, "Bu GitHub login boshqa o'quvchiga tegishli")
+            if await github_workflow_check.github_user_exists(login) is False:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "GitHub'da bunday foydalanuvchi topilmadi")
+        await self.db.execute(delete(FullStackGitCheck).where(FullStackGitCheck.student_id == student.id))
 
     async def delete_student(self, student_id: int) -> bool:
         """Studentni o'chirish (Ranking va Projectlar bilan birga)"""

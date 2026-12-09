@@ -78,3 +78,17 @@ describe('Profile personal info', () => {
         expect(document.querySelector('.pf-avatar-cam')).not.toBeNull();
     });
 });
+
+describe('Profile GitHub login', () => {
+  test('sends github_username only when it changed', async () => {
+    render(<Profile user={ME} onLogout={jest.fn()} />);
+    const gh = await screen.findByLabelText('GitHub login');
+    mockRequest.mockImplementation((url, method) => Promise.resolve(method === 'PUT' ? { ...ME, github_username: 'octo-cat' } : ME));
+    fireEvent.change(gh, { target: { value: ' Octo-Cat ' } });
+    fireEvent.click(screen.getByRole('button', { name: /O'zgarishlarni saqlash/ }));
+    await waitFor(() => expect(mockRequest.mock.calls.some(([, m]) => m === 'PUT')).toBe(true));
+    const put = mockRequest.mock.calls.find(([, method]) => method === 'PUT');
+    expect(JSON.parse(put[2])).toEqual({ phone: '993154318', github_username: 'Octo-Cat' });
+    expect(await screen.findByDisplayValue('octo-cat')).toBeInTheDocument();
+  });
+});

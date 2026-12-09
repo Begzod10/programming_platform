@@ -201,6 +201,9 @@ async def _reconcile_indexes(conn) -> None:
         text("ALTER TABLE team_project_tasks ADD COLUMN IF NOT EXISTS review_attempts INTEGER NOT NULL DEFAULT 0"),
         text("ALTER TABLE team_project_tasks ADD COLUMN IF NOT EXISTS review_last_attempt_at TIMESTAMP WITH TIME ZONE"),
         text("ALTER TABLE team_project_tasks ADD COLUMN IF NOT EXISTS review_failed_at TIMESTAMP WITH TIME ZONE"),
+        # 2026-12-10: GitHub login on the profile (Full Stack "Git workflow"). Nullable; unique once set.
+        text("ALTER TABLE students ADD COLUMN IF NOT EXISTS github_username VARCHAR(39)"),
+        text("CREATE UNIQUE INDEX IF NOT EXISTS ux_students_github_username ON students (github_username)"),
         # 2026-12-09: skills a team-project submission proves (Full Stack phase 2). Nullable: old rows stay NULL.
         text("ALTER TABLE team_project_tasks ADD COLUMN IF NOT EXISTS skills_json TEXT"),
         # 2026-10-05: content fingerprint for cross-student duplicate detection.
