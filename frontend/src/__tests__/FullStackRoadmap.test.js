@@ -162,3 +162,34 @@ describe('Git workflow check', () => {
     expect(screen.queryByRole('button', { name: /GitHub'ni tekshirish/ })).not.toBeInTheDocument();
   });
 });
+
+describe('teacher-checked requirement (userbot)', () => {
+  const withUserbot = (o = {}) => me({
+    requirements: [
+      req({ key: 'frontend', title_uz: 'Frontend' }),
+      req({ key: 'ai', title_uz: 'AI', done: false, progress: '0/1' }),
+      req({ key: 'userbot', title_uz: 'Userbot', done: false, progress: '', teacher_check: true }),
+    ],
+    ...o,
+  });
+
+  test('shows the teacher badge and is not counted as an unmet requirement', async () => {
+    mockRequest.mockResolvedValue(withUserbot());
+    render(<FullStackRoadmap />);
+    expect(await screen.findByText('1 / 2')).toBeInTheDocument();
+    expect(screen.getByText("Himoyada o'qituvchi tekshiradi")).toBeInTheDocument();
+    expect(screen.getByText('1 talab bajarilmagan')).toBeInTheDocument();
+    expect(screen.queryByText(/hali qo'shilmagan/)).not.toBeInTheDocument();
+  });
+
+  test('the request button is enabled when only the teacher check remains', async () => {
+    mockRequest.mockResolvedValue(withUserbot({
+      requirements: [req({ key: 'frontend' }), req({ key: 'userbot', title_uz: 'Userbot', done: false, progress: '',
+        teacher_check: true })],
+      can_request: true,
+    }));
+    render(<FullStackRoadmap />);
+    expect(await screen.findByRole('button', { name: /Himoyaga so'rash/ })).not.toBeDisabled();
+    expect(screen.getByText('1 / 1')).toBeInTheDocument();
+  });
+});

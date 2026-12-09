@@ -26,8 +26,8 @@ from app.services.openapi_check import check_spec, is_spec_path
 
 logger = logging.getLogger(__name__)
 
-SKILL_TAGS = ("css_framework", "tests", "migrations", "docker", "ci_config", "openapi_spec", "react", "typescript")
-_AI_TAGS = ("css_framework", "tests", "migrations", "docker", "react", "typescript")   # ci: GitHub Actions decides
+SKILL_TAGS = ("css_framework", "tests", "migrations", "docker", "ci_config", "openapi_spec", "react", "typescript", "ai")
+_AI_TAGS = ("css_framework", "tests", "migrations", "docker", "react", "typescript", "ai")   # ci: GitHub Actions decides
 _CONFIRM_TIMEOUT_S = 40
 
 _IGNORED = re.compile(r"(^|/)(node_modules|venv|\.venv|env|vendor|vendors|site-packages|dist|build)/", re.I)
@@ -44,6 +44,21 @@ _PATH_RULES = {
     "typescript": re.compile(r"(?<!\.d)\.tsx?$", re.I),
 }
 _TSCONFIG = re.compile(r"(^|/)tsconfig(\.[\w-]+)?\.json$", re.I)
+# An AI model call: an SDK import or dependency, or a request to a provider's API host.
+_AI_CONTENT = re.compile(
+    r"""(?:from\s+openai\b|import\s+openai\b|from\s+anthropic\b|import\s+anthropic\b|from\s+groq\b|import\s+groq\b"""
+    r"""|google\.generativeai|from\s+google\s+import\s+genai|@google/genai|@anthropic-ai/sdk|groq-sdk"""
+    r"""|['"]openai['"]|^\s*(?:openai|anthropic|groq|google-genai|google-generativeai)\s*(?:[=<>~!]=|$)"""
+    r"""|api\.openai\.com|api\.groq\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|openrouter\.ai/api)""",
+    re.I | re.M)
+# Secrets that must never be in a repo: a real env file (examples/templates are fine) or a provider key.
+_ENV_FILE = re.compile(r"(^|/)\.env(\.(local|development|production|prod|dev))?$", re.I)
+_KEY_PATTERNS = (
+    ("sk-", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}")),
+    ("AIza", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    ("gsk_", re.compile(r"\bgsk_[A-Za-z0-9]{20,}")),
+    ("xai-", re.compile(r"\bxai-[A-Za-z0-9]{20,}")),
+)
 _REACT_CONTENT = re.compile(r"""from\s+['"]react(-dom)?(/client)?['"]|require\(\s*['"]react['"]\s*\)""")
 _NOT_A_TEST = re.compile(r"(^|/)(__init__|conftest)\.py$", re.I)
 _NOT_A_MIGRATION = re.compile(r"(^|/)__init__\.py$", re.I)
@@ -59,6 +74,8 @@ _TAG_QUESTIONS = {
     "tests": "tests — haqiqiy, ma'noli avtomatik testlar bormi (bo'sh yoki faqat `assert True` emas)?",
     "migrations": "migrations — baza sxemasi migratsiyalar bilan quriladimi (bog'langan jadvallar, bo'sh fayl emas)?",
     "docker": "docker — Dockerfile/compose loyihani haqiqatan ishga tushiradimi (bo'sh yoki namuna emas)?",
+    "ai": "ai — kod AI modelini (OpenAI/Groq/Gemini/Anthropic) haqiqatan chaqiradimi va javobni ishlatadimi "
+          "(kalit muhit o'zgaruvchisidan o'qiladi, bo'sh namuna emas)?",
     "react": "react — sahifalar React funksional komponentlari (hook'lar, react-router) bilan haqiqatan qurilganmi?",
     "typescript": "typescript — TypeScript haqiqatan ishlatilganmi: props/state va API javoblari interfeys/type "
                   "bilan tiplangan, hamma joy `any` emas?",
@@ -87,11 +104,40 @@ def detect_skill_signals(paths: Iterable, content_text: str = "") -> list[str]:
         tags.discard("typescript")
     if "react" not in tags and _REACT_CONTENT.search(content_text or ""):
         tags.add("react")
+    if _AI_CONTENT.search(content_text or ""):
+        tags.add("ai")
     if any(is_spec_path(p) for p in clean):
         tags.add("openapi_spec")
     if "css_framework" not in tags and _CSS_CONTENT.search(content_text or ""):
         tags.add("css_framework")
     return sorted(tags)
+
+
+def find_secret_leaks(paths: Iterable, content_text: str = "") -> list[dict]:
+    """Committed secrets: real env files ({"kind": "env_file", "path"}) and provider keys in the code
+    ({"kind": "key", "prefix"}). The key itself is never returned (it ends up in stored JSON and the UI)."""
+    leaks = [{"kind": "env_file", "path": p} for p in _clean_paths(paths) if _ENV_FILE.search(p)]
+    for prefix, rule in _KEY_PATTERNS:
+        if rule.search(content_text or ""):
+            leaks.append({"kind": "key", "prefix": prefix})
+    return leaks
+
+
+def secret_warnings(leaks: list[dict]) -> tuple[list[str], list[str]]:
+    """(uz, ru) warnings shown to the student for each leak."""
+    uz, ru = [], []
+    for leak in leaks or []:
+        if leak.get("kind") == "env_file":
+            uz.append(f"Repoda `{leak.get('path')}` fayli bor: uni o'chiring va .gitignore ga qo'shing; ichidagi kalitlarni "
+                      "bekor qilib, yangisini oling.")
+            ru.append(f"В репозитории есть файл `{leak.get('path')}`: удалите его и добавьте в .gitignore; ключи из него "
+                      "отзовите и получите новые.")
+        elif leak.get("kind") == "key":
+            uz.append(f"Kodda API kalitga o'xshash satr ({leak.get('prefix')}…) topildi: kalitni darhol bekor qiling va "
+                      "uni faqat muhit o'zgaruvchisidan (AI_API_KEY) o'qing.")
+            ru.append(f"В коде найдена строка, похожая на API-ключ ({leak.get('prefix')}…): немедленно отзовите ключ и "
+                      "читайте его только из переменной окружения (AI_API_KEY).")
+    return uz, ru
 
 
 def _snapshot_paths(snapshot: dict) -> list[str]:
@@ -147,6 +193,9 @@ async def evaluate_skills(snapshot: dict, source: str = "review", blueprint: Opt
     `blueprint` is the team's API contract; without it the OpenAPI spec cannot be checked."""
     detected = detect_skill_signals(_snapshot_paths(snapshot), snapshot.get("content_text") or "")
     confirmed = await confirm_skills(snapshot, detected)
+    leaks = find_secret_leaks(_snapshot_paths(snapshot), snapshot.get("content_text") or "")
+    if leaks and "ai" in confirmed:
+        confirmed.remove("ai")      # an AI feature with a committed key does not count (the grade is untouched)
     ci_conclusion: Optional[str] = snapshot.get("ci_conclusion")
     if "ci_config" in detected and ci_conclusion == "success":
         confirmed.append("ci")
@@ -157,7 +206,7 @@ async def evaluate_skills(snapshot: dict, source: str = "review", blueprint: Opt
         if result["ok"]:
             confirmed.append("openapi")
     return {"detected": detected, "confirmed": sorted(confirmed), "ci_conclusion": ci_conclusion,
-            "openapi_missing": openapi_missing, "source": source}
+            "openapi_missing": openapi_missing, "secret_leaks": leaks, "source": source}
 
 
 _FACT_LABELS = {"docker": "Docker", "ci_config": "CI", "tests": "testlar", "migrations": "migratsiyalar",

@@ -215,7 +215,7 @@ SHARTNOMA QOIDALARI:
 - `interface_contract.produces` va `consumes` — FAQAT yuqoridagi endpoint `id` lari (aynan shunday yozilgan). Endpointni qaysi vazifa yaratsa (backend) — o'sha `produces`ga, uni chaqirgan vazifa `consumes`ga yozadi. Har endpoint aynan bitta vazifada `produces` bo'ladi.
 - `interface_contract.files` — faqat yuqoridagi fayl ro'yxatlaridan; HAR BIR fayl aynan BITTA vazifada bo'lsin (ikki a'zoga bitta fayl berilmasin). Skelet fayllari faqat skelet egasining (yuqorida ko'rsatilgan a'zo) vazifasida bo'lsin.
 - `interface_contract.skill_area` — vazifa uchun kerak soha: html_css, javascript, python, flask, django, fastapi, node, sql dan biri. Frontend sahifalar odatda javascript (faqat markup/CSS bo'lsa html_css), Flask backend flask, Django backend django, FastAPI backend fastapi, Express backend node.{react_rule}
-- Frontend vazifalari backend tayyor bo'lishini kutmasin: shartnomadagi javob shaklida lokal soxta ma'lumot bilan ishlasin.
+- Frontend vazifalari backend tayyor bo'lishini kutmasin: shartnomadagi javob shaklida lokal soxta ma'lumot bilan ishlasin.{chr(10) + ai_rule(blueprint) if blueprint.get("ai") else ""}
 {_member_area_table(members_summary)}"""
 
 
@@ -360,6 +360,11 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
         }
         for m in members
     ]
+
+    if blueprint:
+        # Full Stack phase 2: a web team with an Advanced backend member also builds the AI endpoint.
+        from app.services.team_project_blueprints import add_ai_feature
+        blueprint = add_ai_feature(blueprint, members_summary)
 
     theme = THEMES_BY_KEY.get(team.theme, {"label": team.theme})
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack, {"frontend": team.tech_stack, "backend": ""})
@@ -717,6 +722,26 @@ _MIGRATION_CRITERIA = (
     "Схема базы создаётся миграциями (Django migrations / Alembic / Flask-Migrate), файлы миграций есть в репозитории",
 )
 _MODEL_FILES = ("models.py",)
+def ai_rule(blueprint: dict) -> str:
+    ai = blueprint["ai"]
+    return (f"- AI qismi: `{ai['endpoint']}` ({ai['file']}) — {ai['purpose_uz']}. AI modelini (Groq / Gemini / OpenAI) "
+            "o'quvchining O'Z kaliti bilan chaqiradi: kalit faqat muhit o'zgaruvchisidan (AI_API_KEY) o'qiladi, repoga "
+            "HECH QACHON yozilmaydi; kalit bo'lmasa soxta javob (`mock: true`) qaytaradi. Bu qism faqat Advanced "
+            "backend a'zosiga tegishli.")
+
+
+_AI_CRITERIA = (
+    ("AI kaliti faqat muhit o'zgaruvchisidan (AI_API_KEY) o'qiladi; .env.example da `AI_API_KEY=` bor, .env esa .gitignore da — "
+     "haqiqiy kalit repoga tushmaydi",
+     "Ключ AI читается только из переменной окружения (AI_API_KEY); в .env.example есть `AI_API_KEY=`, а .env в .gitignore — "
+     "настоящий ключ не попадает в репозиторий"),
+    ("AI so'rovida timeout bor; model xato bersa yoki javob bermasa endpoint 502/504 bilan tushunarli xato qaytaradi",
+     "У запроса к AI есть timeout; при ошибке или отсутствии ответа модели эндпоинт возвращает понятную ошибку 502/504"),
+    ("AI_API_KEY bo'lmasa endpoint soxta javob ({\"result\": ..., \"mock\": true}) qaytaradi — jamoadoshlar va CI kalitsiz ishlaydi",
+     "Без AI_API_KEY эндпоинт возвращает фиктивный ответ ({\"result\": ..., \"mock\": true}) — команда и CI работают без ключа"),
+)
+
+
 _REACT_TYPES_CRITERIA = (
     "Komponent props, state va API javoblari TypeScript interfeyslari (src/types.ts) bilan tiplangan, `any` ishlatilmagan",
     "Props, state компонентов и ответы API типизированы интерфейсами TypeScript (src/types.ts), `any` не используется",
@@ -780,6 +805,10 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
                 add(task, *_BOT_SKELETON_CRITERIA)
         if any(f.startswith("frontend/") for f in files) and not any(f.startswith("backend/") for f in files):
             add(task, *_MOCK_CRITERIA)
+        ai = blueprint.get("ai")
+        if ai and ai.get("file") in files:
+            for uz, ru in _AI_CRITERIA:
+                add(task, uz, ru)
         if is_react_blueprint(blueprint):
             if any(is_react_code_file(f) for f in files):
                 add(task, *_REACT_TYPES_CRITERIA)

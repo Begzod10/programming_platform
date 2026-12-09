@@ -6,6 +6,7 @@
 .fsr-list { list-style:none; margin:14px 0; padding:0; display:flex; flex-direction:column; gap:8px; }
 .fsr-row { padding:10px 12px; border-radius:12px; background:rgba(255,255,255,.04); border:1px solid rgba(255,255,255,.07); }
 .fsr-locked { opacity:.6; }
+.fsr-teacher .fsr-progress { font-style:italic; }
 .fsr-row-main { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .fsr-title { flex:1; min-width:160px; font-weight:600; }
 .fsr-progress { color:#9aa3c7; font-size:.85rem; }

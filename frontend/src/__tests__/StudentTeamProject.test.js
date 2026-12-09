@@ -457,3 +457,24 @@ describe('StudentTeamProject — backend errors in Russian', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Nimadir boshqa');
   });
 });
+
+describe('StudentTeamProject — secret warnings from the AI review', () => {
+  test('shows each warning in the feedback box', async () => {
+    const tasks = [baseTask({
+      status: 'approved', ai_score: 90,
+      ai_feedback: { feedback: 'Yaxshi', feedback_ru: 'Хорошо', warnings: ['Repoda `.env` fayli bor'], warnings_ru: ['Есть `.env`'] },
+    })];
+    mockRequest.mockResolvedValueOnce([baseEntry({ tasks })]);
+    render(<StudentTeamProject />);
+    const alert = await screen.findByRole('alert', { name: 'Xavfsizlik ogohlantirishi' });
+    expect(alert).toHaveTextContent('Repoda `.env` fayli bor');
+  });
+
+  test('no warning box without warnings', async () => {
+    const tasks = [baseTask({ status: 'approved', ai_score: 90, ai_feedback: { feedback: 'Yaxshi' } })];
+    mockRequest.mockResolvedValueOnce([baseEntry({ tasks })]);
+    render(<StudentTeamProject />);
+    expect(await screen.findByText('Yaxshi')).toBeInTheDocument();
+    expect(screen.queryByRole('alert', { name: 'Xavfsizlik ogohlantirishi' })).not.toBeInTheDocument();
+  });
+});

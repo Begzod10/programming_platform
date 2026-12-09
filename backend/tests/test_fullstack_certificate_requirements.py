@@ -176,8 +176,12 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
     s, _ = await _setup(async_client, db_session)
     reqs = await fc.compute_requirements(db_session, s)
     assert len(reqs) == 15
-    assert sum(1 for r in reqs if r["locked"]) == 2
-    assert {r["key"] for r in reqs if r["locked"]} == {"ai", "userbot"}
+    assert not any(r["locked"] for r in reqs)          # phase 2 complete: nothing is locked any more
+    # the locking mechanism itself still works
+    with_locked = list(fc.REQUIREMENTS) + [fc.Requirement("future", "F", "F", True, None)]
+    monkeypatch.setattr(fc, "REQUIREMENTS", with_locked)
+    reqs = await fc.compute_requirements(db_session, s)
+    assert [r["key"] for r in reqs if r["locked"]] == ["future"]
     for r in reqs:
         if r["locked"]:
             assert r["done"] is False and r["progress"] == "" and r["evidence"] == []
@@ -185,7 +189,7 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
     async def ok(db, sid):
         return fc.RequirementResult(done=True, progress="ok", evidence=[])
     active = [fc.Requirement(r.key, r.title_uz, r.title_ru, r.locked, ok if not r.locked else None)
-              for r in fc.REQUIREMENTS]
+              for r in with_locked]
     monkeypatch.setattr(fc, "REQUIREMENTS", active)
     assert fc.can_request(await fc.compute_requirements(db_session, s)) is False
 

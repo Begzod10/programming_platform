@@ -219,3 +219,6 @@
     border:1px solid var(--stp-faint); color:var(--stp-ink); text-decoration:none; font-size:.82rem; }
 .stp-code-link:hover { border-color:var(--stp-muted); }
 
+
+.stp-feedback--warning { background:rgba(245,158,11,.08); border-color:rgba(245,158,11,.35); }
+.stp-feedback--warning ul { margin: 4px 0 0; padding-left: 18px; }

@@ -122,8 +122,22 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     held[owner] += skeleton
     weight[owner] += 2
 
+    # The AI piece (PR-D): its backend file and endpoint go to a member at Advanced in the backend's course
+    # (the reason the endpoint exists), preferably not the integrator who already carries the skeleton.
+    ai = blueprint.get("ai") or {}
+    ai_owner = None
+    if ai:
+        able_ai = [i for i in range(n) if any((members[i].get("area_levels") or {}).get(a) == "Advanced"
+                                               for a in ai.get("areas") or [])
+                   and not (_ext(ai["file"]) == ".py" and _python_blocked(members[i], members))]
+        if not able_ai:
+            raise AssignmentImpossible("nobody at Advanced can own the AI piece")
+        ai_owner = min(able_ai, key=lambda i: (i == owner, weight[i], i))
+        held[ai_owner].append(ai["file"])
+        weight[ai_owner] += 2
+
     markup, scripts = _split_frontend([f for f in files["frontend"] if f not in fskel])
-    backend_units = [("backend", f) for f in files["backend"]]
+    backend_units = [("backend", f) for f in files["backend"] if f != ai.get("file")]
     unit_order = backend_units + [("js", f) for f in scripts] + [("markup", f) for f in markup]
     unassigned = list(unit_order)
 
@@ -174,6 +188,8 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     # Pass 2: the rest, heaviest kinds first, to whoever can do it and has the least so far.
     for unit in list(unassigned):
         able = [i for i in range(n) if feasible(i, unit[1])]
+        if ai_owner is not None and unit[0] != "backend" and len(able) > 1:
+            able = [i for i in able if i != ai_owner] or able   # keep the AI owner's task a backend task
         if not able:
             raise AssignmentImpossible(f"nobody can take {unit[1]}")
         give(min(able, key=lambda i: (weight[i], -LEVELS.get(_level_in(members[i], _area_for(
@@ -189,6 +205,8 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
             produces[by_stem.get(prefix, by_stem.get("start", owner))] += ids
     else:
         script_owner = {_page_stem(f): i for i in range(n) for f in _frontend_scripts(held[i], set(fskel))}
+        if ai_owner is not None:
+            produces[ai_owner] += groups.pop(ai["endpoint"].split(".", 1)[0], [])
         for prefix, ids in sorted(groups.items(), key=lambda kv: -len(kv[1])):
             # the member who writes the page that calls these endpoints writes them too, when they can
             same_page = next((i for stem, i in script_owner.items()
@@ -263,6 +281,9 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
     else:
         tech_rule = ("- Faqat a'zoning xulosasida uchraydigan texnologiyalardan foydalan; yangi framework yoki kutubxona "
                      "(Redux, TypeScript, Tailwind, Bootstrap va h.k.) QO'SHMA.")
+    if blueprint.get("ai"):
+        from app.services.team_project_planner import ai_rule
+        tech_rule += "\n" + ai_rule(blueprint)
     return f"""Sen tajribali dasturlash o'qituvchisisiz. {len(members)} nafar o'quvchidan iborat jamoa "{theme_label}" mavzusida, {kind} texnologiyalarida kichik, real loyiha quradi.
 
 {_INJECTION_GUARD}

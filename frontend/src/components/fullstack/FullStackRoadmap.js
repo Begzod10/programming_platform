@@ -14,15 +14,17 @@ const isHttp = (u) => /^https?:\/\//i.test(u || '');
 const RequirementRow = ({ r, ru }) => {
     const [open, setOpen] = useState(false);
     const title = ru ? r.title_ru : r.title_uz;
-    const icon = r.locked ? '🔒' : r.done ? '✅' : '⬜';
+    const icon = r.locked ? '🔒' : r.done ? '✅' : r.teacher_check ? '🧑‍🏫' : '⬜';
     const evidence = r.evidence || [];
     return (
-        <li className={`fsr-row${r.locked ? ' fsr-locked' : ''}`}>
+        <li className={`fsr-row${r.locked ? ' fsr-locked' : ''}${r.teacher_check ? ' fsr-teacher' : ''}`}>
             <div className="fsr-row-main">
                 <span className="fsr-ico" aria-hidden="true">{icon}</span>
                 <span className="fsr-title">{title}</span>
                 <span className="fsr-progress">
-                    {r.locked ? (ru ? 'скоро' : 'tez orada') : r.progress}
+                    {r.locked ? (ru ? 'скоро' : 'tez orada')
+                        : r.teacher_check && !r.done ? (ru ? 'Проверит учитель на защите' : "Himoyada o'qituvchi tekshiradi")
+                        : r.progress}
                 </span>
                 {!r.locked && evidence.length > 0 && (
                     <button type="button" className="fsr-evidence-btn" aria-expanded={open}
@@ -151,10 +153,11 @@ const FullStackRoadmap = () => {
     }
 
     const reqs = data.requirements || [];
-    const active = reqs.filter(r => !r.locked);
+    // teacher checks (userbot) are decided at the defense: shown, but not counted as unmet
+    const active = reqs.filter(r => !r.locked && !r.teacher_check);
     const done = active.filter(r => r.done).length;
     const notDone = active.length - done;
-    const lockedCount = reqs.length - active.length;
+    const lockedCount = reqs.filter(r => r.locked).length;
     const cert = data.certificate;
     const gitReq = reqs.find(r => r.key === 'git_workflow');
     const failed = data.open_defense ? null : data.last_failed;
@@ -214,8 +217,8 @@ const FullStackRoadmap = () => {
                             ) : !data.can_request && (
                                 <span className="fsr-muted">
                                     {ru
-                                        ? `${notDone} требований не выполнено, ${lockedCount} требований ещё не добавлено`
-                                        : `${notDone} talab bajarilmagan, ${lockedCount} talab hali qo'shilmagan`}
+                                        ? `${notDone} требований не выполнено` + (lockedCount ? `, ${lockedCount} требований ещё не добавлено` : '')
+                                        : `${notDone} talab bajarilmagan` + (lockedCount ? `, ${lockedCount} talab hali qo'shilmagan` : '')}
                                 </span>
                             )}
                         </>

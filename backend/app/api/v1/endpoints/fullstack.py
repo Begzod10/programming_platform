@@ -197,8 +197,8 @@ async def decide_defense(defense_id: int, body: DecideIn, db: AsyncSession = Dep
     sid = d.student_id
     student = (await db.execute(select(Student).where(Student.id == sid))).scalar_one()
     name = student.full_name or student.username
-    evidence = json.dumps([r for r in await fc.compute_requirements(db, sid) if not r["locked"]],
-                          ensure_ascii=False) if passed else None
+    evidence = json.dumps(fc.with_teacher_checks([r for r in await fc.compute_requirements(db, sid) if not r["locked"]],
+                                                 checks), ensure_ascii=False) if passed else None
 
     now = datetime.now(timezone.utc)
     # conditional flip: of two concurrent decides only one matches status='requested'

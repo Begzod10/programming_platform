@@ -182,6 +182,16 @@ const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview,
                     <p>{lang === 'ru' && feedback.feedback_ru ? feedback.feedback_ru : feedback.feedback}</p>
                 </div>
             )}
+            {feedback && (feedback.warnings || []).length > 0 && (
+                <div className="stp-feedback stp-feedback--warning" role="alert"
+                    aria-label={ru ? 'Предупреждение о безопасности' : 'Xavfsizlik ogohlantirishi'}>
+                    <strong>⚠️ {ru ? 'Безопасность' : 'Xavfsizlik'}</strong>
+                    <ul>
+                        {(ru && feedback.warnings_ru?.length ? feedback.warnings_ru : feedback.warnings)
+                            .map((w, i) => <li key={i}>{w}</li>)}
+                    </ul>
+                </div>
+            )}
             {task.lead_comment && (
                 <div className="stp-feedback">
                     <strong>{lang === 'ru' ? 'Комментарий учителя' : "O'qituvchi izohi"}</strong>
