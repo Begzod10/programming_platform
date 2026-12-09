@@ -379,3 +379,81 @@ describe('StudentTeamProject — AI review status (checking / failed + retry)', 
     expect(screen.queryByRole('button', { name: 'Qayta tekshirish' })).not.toBeInTheDocument();
   });
 });
+
+describe('StudentTeamProject — several team projects at once', () => {
+  const twoEntries = () => [
+    baseEntry({ id: 5, name: 'Jamoa A', project_title: 'Kutubxona', tasks: [baseTask({ id: 100, title: 'A vazifa' })] }),
+    baseEntry({ id: 7, name: 'Jamoa B', project_title: 'Do\'kon', tasks: [baseTask({ id: 200, title: 'B vazifa' })] }),
+  ];
+
+  test('a switcher lists every project; the newest is shown first and the other can be opened', async () => {
+    mockRequest.mockResolvedValueOnce(twoEntries());
+    render(<StudentTeamProject />);
+
+    expect(await screen.findByText('A vazifa')).toBeInTheDocument();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(screen.getByRole('tab', { name: "Do'kon" }));
+    expect(await screen.findByText('B vazifa')).toBeInTheDocument();
+    expect(screen.queryByText('A vazifa')).not.toBeInTheDocument();
+  });
+
+  test('a submit from the second project goes to that team', async () => {
+    mockRequest.mockResolvedValueOnce(twoEntries());
+    render(<StudentTeamProject />);
+    fireEvent.click(await screen.findByRole('tab', { name: "Do'kon" }));
+
+    fireEvent.change(screen.getByLabelText('GitHub havolasi'), { target: { value: 'https://github.com/foo/bar' } });
+    mockRequest.mockResolvedValueOnce({});
+    mockRequest.mockResolvedValueOnce(twoEntries());
+    fireEvent.click(screen.getByRole('button', { name: 'Topshirish' }));
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith(
+      'http://test/api/v1/team-projects/teams/7/tasks/200/submit', 'POST', expect.any(String), {},
+    ));
+    // the chosen project stays open after the reload
+    expect(await screen.findByText('B vazifa')).toBeInTheDocument();
+  });
+
+  test('one project: no switcher', async () => {
+    mockRequest.mockResolvedValueOnce([baseEntry()]);
+    render(<StudentTeamProject />);
+    await screen.findByText('Login sahifasi');
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  });
+});
+
+describe('StudentTeamProject — backend errors in Russian', () => {
+  test('a known Uzbek backend error is shown in Russian when the UI is Russian', async () => {
+    localStorage.setItem('lang', 'ru');
+    mockRequest.mockResolvedValueOnce([baseEntry()]);
+    render(<StudentTeamProject />);
+
+    const input = await screen.findByLabelText('Ссылка на GitHub');
+    fireEvent.change(input, { target: { value: 'https://github.com/foo/bar' } });
+    const err = new Error('409');
+    err.response = { data: { detail: 'Oldingi topshiriq hali tekshirilmoqda — natijani kuting' } };
+    mockRequest.mockRejectedValueOnce(err);
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+
+    const banner = await screen.findByRole('alert');
+    expect(banner).toHaveTextContent('Предыдущая сдача ещё проверяется — дождитесь результата');
+  });
+
+  test('an unknown backend error is shown as is', async () => {
+    localStorage.setItem('lang', 'ru');
+    mockRequest.mockResolvedValueOnce([baseEntry()]);
+    render(<StudentTeamProject />);
+
+    const input = await screen.findByLabelText('Ссылка на GitHub');
+    fireEvent.change(input, { target: { value: 'https://github.com/foo/bar' } });
+    const err = new Error('400');
+    err.response = { data: { detail: 'Nimadir boshqa' } };
+    mockRequest.mockRejectedValueOnce(err);
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nimadir boshqa');
+  });
+});
