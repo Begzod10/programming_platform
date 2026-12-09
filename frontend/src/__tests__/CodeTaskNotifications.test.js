@@ -46,3 +46,11 @@ test('fullstack_defense: bilingual heading naming the student', () => {
   expect(present(n, false).text).toBe("Full Stack himoyasiga so'rov: Ali Valiyev");
   expect(present(n, true).text).toBe('Запрос на защиту Full Stack: Ali Valiyev');
 });
+
+test('team_task_review_failed: bilingual, names the task', () => {
+  const n = note({ type: 'team_task_review_failed', title: 'Login API', body: "AI vazifani tekshira olmadi — qo'lda tekshiring" });
+  expect(present(n, false).heading).toBe('AI vazifani tekshira olmadi');
+  expect(present(n, true).heading).toBe('ИИ не смог проверить задание');
+  expect(present(n, true).text).toContain('Login API');
+  expect(present(n, true).text).toContain('проверьте вручную');
+});

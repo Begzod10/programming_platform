@@ -122,6 +122,10 @@
 .stp-submit-divider { display:flex; align-items:center; text-align:center; color:var(--stp-faint); font-size:.72rem; gap:10px; }
 .stp-submit-divider::before, .stp-submit-divider::after { content:""; flex:1; height:1px; background:var(--stp-stroke); }
 .stp-file-error { margin:0; font-size:.76rem; color:var(--stp-red); }
+.stp-review-note { margin:0; font-size:.8rem; color:var(--stp-muted, #6b7280); }
+.stp-review-failed { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-radius:8px; background:rgba(239,68,68,.08); }
+.stp-review-failed p { margin:0; font-size:.8rem; color:var(--stp-red); }
+.stp-review-failed .stp-btn { align-self:flex-start; }
 
 /* ── buttons ── */
 .stp-btn { cursor:pointer; font-size:.86rem; font-weight:700; border-radius:11px; padding:11px 18px; border:none;

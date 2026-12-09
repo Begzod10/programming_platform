@@ -70,13 +70,15 @@ export const SubmittedCode = ({ task, ru }) => {
     );
 };
 
-const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, submitting, lang }) => {
+const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview, submitting, retrying, lang }) => {
     const ru = lang === 'ru';
     const [url, setUrl] = useState('');
     const [file, setFile] = useState(null);
     const [fileError, setFileError] = useState('');
     const feedback = task.ai_feedback;
     const deadline = deadlineLabel(task, ru);
+    const checking = task.review_state === 'checking';
+    const reviewFailed = task.review_state === 'failed';
 
     const handleFileChange = (e) => {
         const picked = e.target.files?.[0] || null;
@@ -100,7 +102,9 @@ const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, submitting, la
             <div className="stp-task-head">
                 <strong>{pickLang(task, 'title', lang)}</strong>
                 <span className={`stp-chip stp-chip--${task.status}`}>
-                    {STATUS_LABELS(ru)[task.status] || task.status}
+                    {reviewFailed
+                        ? (ru ? 'Проверка не удалась' : "Tekshiruv to'xtadi")
+                        : (STATUS_LABELS(ru)[task.status] || task.status)}
                 </span>
             </div>
             <p className="stp-task-desc">{pickLang(task, 'description', lang)}</p>
@@ -118,6 +122,29 @@ const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, submitting, la
                 <p className="stp-muted">{ru ? 'Исполнитель:' : 'Bajaruvchi:'} {task.assigned_student_name}</p>
             )}
             {(isLead || isMine) && <SubmittedCode task={task} ru={ru} />}
+            {checking && (
+                <p className="stp-review-note" role="status">
+                    {ru ? 'ИИ проверяет код — результат появится здесь сам.' : "AI tekshirmoqda — natija shu yerda o'zi chiqadi."}
+                </p>
+            )}
+            {reviewFailed && (
+                <div className="stp-review-failed" role="status">
+                    <p>
+                        {ru
+                            ? 'ИИ сейчас не смог проверить работу. Попробуйте ещё раз чуть позже — учитель тоже может проверить вручную.'
+                            : "AI hozir tekshira olmadi. Birozdan keyin qayta urinib ko'ring — o'qituvchi ham qo'lda tekshirishi mumkin."}
+                    </p>
+                    {isMine && (
+                        <button
+                            className="stp-btn"
+                            disabled={retrying}
+                            onClick={() => onRetryReview(task.id)}
+                        >
+                            {ru ? 'Проверить ещё раз' : 'Qayta tekshirish'}
+                        </button>
+                    )}
+                </div>
+            )}
             {isMine && task.status !== 'approved' && (
                 <div className="stp-submit-row">
                     <label className="stp-field-label" htmlFor={`stp-url-${task.id}`}><Link2 size={13} /> {ru ? 'Ссылка на GitHub' : 'GitHub havolasi'}</label>
@@ -138,7 +165,7 @@ const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, submitting, la
                     {fileError && <p className="stp-file-error">{fileError}</p>}
                     <button
                         className="stp-btn stp-btn--primary"
-                        disabled={(!url && !file) || submitting}
+                        disabled={(!url && !file) || submitting || checking}
                         onClick={submit}
                     >
                         {submitting ? (ru ? 'Отправка…' : 'Yuborilmoqda…') : (ru ? 'Отправить' : 'Topshirish')}
@@ -380,6 +407,25 @@ const StudentTeamProject = () => {
         }
     };
 
+    const [retryingId, setRetryingId] = useState(null);
+    const retryReview = async (taskId) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setRetryingId(taskId);
+        setError(null);
+        try {
+            await request(
+                `${API_URL}v1/team-projects/teams/${entry.my_team.id}/tasks/${taskId}/retry-review`,
+                'POST', null, headers(),
+            );
+            await reload();
+        } catch (e) {
+            setError(getBackendErrorMessage(e, ru ? 'Не удалось запустить проверку' : "Tekshiruvni boshlab bo'lmadi"));
+        } finally {
+            setRetryingId(null);
+        }
+    };
+
     const finalize = async (team) => {
         setFinalizing(true);
         setError(null);
@@ -542,8 +588,10 @@ const StudentTeamProject = () => {
                         isMine={task.assigned_student_id === meId}
                         isLead={role === 'lead'}
                         submitting={submittingId === task.id}
+                        retrying={retryingId === task.id}
                         onSubmit={submitTask}
                         onSubmitFile={submitTaskFile}
+                        onRetryReview={retryReview}
                         lang={lang}
                     />
                 ))}

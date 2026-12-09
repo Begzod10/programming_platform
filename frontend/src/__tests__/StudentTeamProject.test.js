@@ -341,3 +341,41 @@ describe('StudentTeamProject — file format warning after a ZIP upload', () => 
   });
 });
 
+
+describe('StudentTeamProject — AI review status (checking / failed + retry)', () => {
+  test('a failed AI review shows a clear message and a retry button that calls retry-review', async () => {
+    const tasks = [baseTask({ status: 'submitted', review_state: 'failed', submission_url: 'https://github.com/a/b' })];
+    mockRequest.mockResolvedValueOnce([baseEntry({ tasks })]);
+    render(<StudentTeamProject />);
+
+    expect(await screen.findByText(/AI hozir tekshira olmadi/)).toBeInTheDocument();
+    mockRequest.mockResolvedValueOnce({});                   // retry-review
+    mockRequest.mockResolvedValueOnce([baseEntry({ tasks: [baseTask({ status: 'submitted', review_state: 'checking' })] })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Qayta tekshirish' }));
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledWith(
+      'http://test/api/v1/team-projects/teams/5/tasks/100/retry-review', 'POST', null, {},
+    ));
+  });
+
+  test('while the AI is checking, the submit button is disabled and says so', async () => {
+    const tasks = [baseTask({ status: 'submitted', review_state: 'checking' })];
+    mockRequest.mockResolvedValueOnce([baseEntry({ tasks })]);
+    render(<StudentTeamProject />);
+
+    expect(await screen.findByText(/AI tekshirmoqda/)).toBeInTheDocument();
+    const input = screen.getByLabelText('GitHub havolasi');
+    fireEvent.change(input, { target: { value: 'https://github.com/foo/bar' } });
+    expect(screen.getByRole('button', { name: 'Topshirish' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Qayta tekshirish' })).not.toBeInTheDocument();
+  });
+
+  test('a teammate does not get the retry button for someone else\'s task', async () => {
+    const tasks = [baseTask({ status: 'submitted', review_state: 'failed', assigned_student_id: 2, assigned_student_name: 'Boshqa' })];
+    mockRequest.mockResolvedValueOnce([baseEntry({ tasks })]);
+    render(<StudentTeamProject />);
+
+    expect(await screen.findByText(/AI hozir tekshira olmadi/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Qayta tekshirish' })).not.toBeInTheDocument();
+  });
+});

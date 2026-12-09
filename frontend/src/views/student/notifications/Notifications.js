@@ -104,6 +104,12 @@ export function present(n, ru) {
                         : (ru ? 'Защита не пройдена — смотрите комментарий учителя' : "Himoya o'tmadi — o'qituvchi izohini ko'ring"),
             };
         }
+        case 'team_task_review_failed':
+            return {
+                icon: Bell, tone: n.tone || 'wait',
+                heading: ru ? 'ИИ не смог проверить задание' : 'AI vazifani tekshira olmadi',
+                text: ru ? `«${title}» — проверьте вручную` : `«${title}» — qo'lda tekshiring`,
+            };
         default:
             return { icon: Bell, tone: n.tone || 'ok', heading: title, text: n.body || '' };
     }
