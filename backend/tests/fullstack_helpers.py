@@ -28,7 +28,8 @@ async def make_team(
 ):
     """A team with members, tasks and a final Project, built directly.
 
-    Each task dict: student_id, level, ai_score, status, skill_area, files."""
+    Each task dict: student_id, level, ai_score, status, skill_area, files, skills
+    (list of confirmed skill tags -> skills_json)."""
     teacher = (await db.execute(select(Student).where(Student.id == teacher_id))).scalar_one()
     teacher.role = "teacher"
     group = Group(name=f"G {uuid.uuid4().hex[:6]}", teacher_id=teacher_id)
@@ -68,6 +69,8 @@ async def make_team(
             interface_contract_json=json.dumps(contract),
             acceptance_criteria_json="[]", depends_on_json="[]", estimated_hours=4,
             status=t.get("status", TaskStatus.approved), ai_score=t.get("ai_score", 90),
+            skills_json=(json.dumps({"detected": t["skills"], "confirmed": t["skills"]})
+                         if t.get("skills") is not None else None),
         ))
     await db.flush()
 

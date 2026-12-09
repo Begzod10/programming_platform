@@ -176,7 +176,8 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
     s, _ = await _setup(async_client, db_session)
     reqs = await fc.compute_requirements(db_session, s)
     assert len(reqs) == 15
-    assert sum(1 for r in reqs if r["locked"]) == 9
+    assert sum(1 for r in reqs if r["locked"]) == 5
+    assert {r["key"] for r in reqs if r["locked"]} == {"react_ts", "openapi", "ai", "userbot", "git_workflow"}
     for r in reqs:
         if r["locked"]:
             assert r["done"] is False and r["progress"] == "" and r["evidence"] == []
@@ -190,3 +191,53 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
 
     monkeypatch.setattr(fc, "REQUIREMENTS", [r for r in active if not r.locked])
     assert fc.can_request(await fc.compute_requirements(db_session, s)) is True
+
+
+# ── phase 2: requirements proven by skills found in a submission ─────────────
+
+@pytest.mark.parametrize("key,skills", [
+    ("css_framework", ["css_framework"]),
+    ("tests", ["tests"]),
+    ("db_design", ["migrations"]),
+    ("docker_ci", ["docker", "ci"]),
+])
+async def test_skill_requirement_needs_one_qualifying_task(async_client, db_session, key, skills):
+    s, t = await _setup(async_client, db_session)
+    r = _req(await fc.compute_requirements(db_session, s), key)
+    assert r["locked"] is False and r["done"] is False and r["progress"] == "0/1"
+
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, skills=skills)])
+    r = _req(await fc.compute_requirements(db_session, s), key)
+    assert r["done"] is True and r["progress"] == "1/1"
+    assert r["evidence"][0]["task_title"] and r["evidence"][0]["github_url"]
+
+
+async def test_docker_ci_needs_both_on_the_same_task(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
+                    tasks=[_task(s, skills=["docker"]), _task(s, skills=["ci"])])
+    assert _req(await fc.compute_requirements(db_session, s), "docker_ci")["done"] is False
+
+
+async def test_skill_requirement_ignores_weak_unfinished_or_others_tasks(async_client, db_session):
+    s, t = await _setup(async_client, db_session)
+    mate = await make_student(async_client, "fs_m")
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, skills=["tests"], ai_score=84)])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, skills=["tests"], level="Intermediate")])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
+                    tasks=[_task(s, skills=["tests"], status=TaskStatus.changes_requested)])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
+                    team_status=TeamStatus.submitted, final_status="Rejected", tasks=[_task(s, skills=["tests"])])
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[_task(mate, skills=["tests"])])
+    assert _req(await fc.compute_requirements(db_session, s), "tests")["done"] is False
+
+
+async def test_detected_but_unconfirmed_skill_does_not_count(async_client, db_session):
+    import json as _json
+    s, t = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    task = (await db_session.execute(
+        select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalar_one()
+    task.skills_json = _json.dumps({"detected": ["tests"], "confirmed": []})
+    await db_session.commit()
+    assert _req(await fc.compute_requirements(db_session, s), "tests")["done"] is False

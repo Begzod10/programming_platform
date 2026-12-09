@@ -19,6 +19,7 @@ from app.models.team_project import (
     TaskStatus, TeamProjectPeerRating, TeamProjectTask, TeamProjectTeam, TeamStatus,
 )
 from app.services.achievement_service import check_course_completion
+from app.services.skill_signals import confirmed_skills
 from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_title
 
 MIN_LEVEL = "Advanced"
@@ -27,6 +28,7 @@ MIN_PROJECTS_PER_LAYER = 2
 MIN_STACKS = 2
 MIN_PEER_AVG = 4.0
 MIN_PEER_RATINGS = 4
+MIN_SKILL_TASKS = 1   # phase 2: one qualifying task per skill requirement
 RETRY_DAYS = 14
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 10
@@ -96,8 +98,8 @@ def _evidence(task, team, project) -> dict:
     }
 
 
-async def _qualifying(db, student_id, layer):
-    """[(task, team, final_project)] of approved Advanced work of this student."""
+async def _qualifying(db, student_id, layer=None):
+    """[(task, team, final_project)] of approved Advanced work of this student (any layer if None)."""
     rows = (await db.execute(
         select(TeamProjectTask, TeamProjectTeam, Project)
         .join(TeamProjectTeam, TeamProjectTask.team_id == TeamProjectTeam.id)
@@ -112,7 +114,7 @@ async def _qualifying(db, student_id, layer):
         )
         .order_by(TeamProjectTask.id)
     )).all()
-    return [(t, team, p) for t, team, p in rows if task_layer(_contract(t)) == layer]
+    return [(t, team, p) for t, team, p in rows if layer is None or task_layer(_contract(t)) == layer]
 
 
 async def qualifying_tasks(db: AsyncSession, student_id: int, layer: str):
@@ -200,12 +202,19 @@ async def _check_courses(db, student_id):
     return RequirementResult(done == len(BASE_COURSES), f"{done}/{len(BASE_COURSES)}", [])
 
 
+def _skill_check(*needed: str):
+    """One qualifying task (approved, Advanced, 85+, final accepted) whose review confirmed
+    every skill in `needed` (see skill_signals)."""
+    async def check(db, student_id):
+        for t, team, p in await _qualifying(db, student_id):
+            if set(needed) <= confirmed_skills(t.skills_json):
+                return RequirementResult(True, f"1/{MIN_SKILL_TASKS}", [_evidence(t, team, p)])
+        return RequirementResult(False, f"0/{MIN_SKILL_TASKS}", [])
+    return check
+
+
 _LOCKED = [
     ("react_ts", "React + TypeScript", "React + TypeScript"),
-    ("css_framework", "CSS freymvork (Tailwind/Bootstrap/SASS)", "CSS-фреймворк (Tailwind/Bootstrap/SASS)"),
-    ("tests", "Testlar", "Тесты"),
-    ("db_design", "Ma'lumotlar bazasi dizayni va migratsiyalar", "Дизайн базы данных и миграции"),
-    ("docker_ci", "Docker + CI", "Docker + CI"),
     ("openapi", "OpenAPI / Postman", "OpenAPI / Postman"),
     ("ai", "AI integratsiya", "Интеграция AI"),
     ("userbot", "Telegram userbot", "Telegram userbot"),
@@ -219,6 +228,13 @@ REQUIREMENTS: list[Requirement] = [
     Requirement("stacks", "Kamida 2 xil backend stek", "Минимум 2 разных backend-стека", False, _check_stacks),
     Requirement("peers", "Jamoadoshlar bahosi 4.0+ (kamida 4 ta)", "Оценка команды 4.0+ (минимум 4)", False, _check_peers),
     Requirement("courses", "Asosiy kurslar tugatilgan", "Базовые курсы завершены", False, _check_courses),
+    Requirement("css_framework", "CSS freymvork (Tailwind/Bootstrap/SASS)", "CSS-фреймворк (Tailwind/Bootstrap/SASS)",
+                False, _skill_check("css_framework")),
+    Requirement("tests", "Testlar", "Тесты", False, _skill_check("tests")),
+    Requirement("db_design", "Ma'lumotlar bazasi dizayni va migratsiyalar", "Дизайн базы данных и миграции",
+                False, _skill_check("migrations")),
+    Requirement("docker_ci", "Docker + CI (GitHub Actions yashil)", "Docker + CI (GitHub Actions зелёный)",
+                False, _skill_check("docker", "ci")),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
 
