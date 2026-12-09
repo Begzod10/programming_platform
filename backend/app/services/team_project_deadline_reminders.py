@@ -40,7 +40,9 @@ def days_left(deadline: datetime, now: datetime) -> int:
 
 
 def message(title: str, left: int, deadline: datetime) -> tuple[str, str]:
-    date = deadline.strftime("%d.%m.%Y")
+    if deadline.tzinfo is None:  # SQLite hands back naive UTC datetimes
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    date = deadline.astimezone(LOCAL_TZ).strftime("%d.%m.%Y")
     if left < 0:
         head = f"Jamoaviy loyiha: muddat {-left} kun oldin o'tdi"
         body = (f"«{title}» vazifasi topshirilmagan (muddat: {date}). Hali ham topshirishingiz mumkin, "

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections import defaultdict
 from datetime import timedelta, timezone
@@ -761,6 +762,73 @@ async def create_manual_plan(
     return _team_read(team_out)
 
 
+
+# ── Submission ownership / duplicate checks and ZIP clean-up ───────────────
+REPO_TAKEN_MSG = ("Bu GitHub repo boshqa o'quvchi tomonidan allaqachon topshirilgan — "
+                  "o'zingizning repongizni yuboring")
+BAD_ZIP_REF_MSG = "Fayl havolasi noto'g'ri — ZIP faylni qaytadan yuklang"
+ZIP_TAKEN_MSG = "Bu ZIP fayl boshqa topshiriqqa tegishli — o'z faylingizni yuklang"
+# Exactly what upload_task_zip (and projects.py's upload) hand back.
+_ZIP_REF_RE = re.compile(
+    r"^/uploads/projects/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.zip$"
+)
+
+
+def _repo_key(url: Optional[str]) -> Optional[str]:
+    """owner/repo, lower-cased: the same repo however the link is written
+    (case, .git, trailing slash, /tree/<branch>)."""
+    parsed = parse_github_url(url or "")
+    return f"{parsed[0]}/{parsed[1]}".lower() if parsed else None
+
+
+async def _repo_taken_by_outsider(db: AsyncSession, url: str, team_id: int) -> bool:
+    """True when a student outside this team already handed in the same
+    repo (a team task or a regular project). Teammates may share one repo,
+    and a student may reuse their own earlier repo."""
+    key = _repo_key(url)
+    if key is None:
+        return False
+    member_ids = select(TeamProjectMember.student_id).where(TeamProjectMember.team_id == team_id)
+    pattern = f"%github.com/{key}%"
+    urls = list((await db.execute(
+        select(TeamProjectTask.submission_url).where(
+            func.lower(TeamProjectTask.submission_url).like(pattern),
+            TeamProjectTask.assigned_student_id.not_in(member_ids),
+        )
+    )).scalars().all())
+    urls += (await db.execute(
+        select(Project.github_url).where(
+            func.lower(Project.github_url).like(pattern),
+            Project.student_id.not_in(member_ids),
+        )
+    )).scalars().all()
+    # LIKE is only a pre-filter (repo "x" also matches "x2"): compare exactly.
+    return any(_repo_key(u) == key for u in urls)
+
+
+async def _zip_ref_used_elsewhere(db: AsyncSession, ref: str, task_id: Optional[int] = None) -> bool:
+    task_q = select(TeamProjectTask.id).where(TeamProjectTask.submission_files == ref)
+    if task_id is not None:
+        task_q = task_q.where(TeamProjectTask.id != task_id)
+    if (await db.execute(task_q.limit(1))).first() is not None:
+        return True
+    return (await db.execute(
+        select(Project.id).where(Project.project_files == ref).limit(1)
+    )).first() is not None
+
+
+async def _remove_zip_if_unused(db: AsyncSession, ref: str) -> None:
+    """Delete a replaced / deleted task's ZIP from disk unless something
+    else still points at it. Best-effort: never fails the request."""
+    if not ref or not _ZIP_REF_RE.match(ref):
+        return
+    try:
+        if await _zip_ref_used_elsewhere(db, ref):
+            return
+        (PROJECTS_UPLOAD_DIR / ref.rsplit("/", 1)[-1]).unlink(missing_ok=True)
+    except Exception as e:
+        logger.warning("[team-project] could not remove old ZIP %s: %s", ref, e)
+
 # ── Student: upload a ZIP for a task (alternative to a GitHub URL) ─────────
 # Two-step by design, mirroring app/api/v1/endpoints/projects.py's own
 # upload-zip: this endpoint only validates + saves the file and hands back
@@ -889,6 +957,13 @@ async def submit_task(
     # shows it) — the teacher can still extend the deadline for everyone.
     if body.submission_url and parse_github_url(body.submission_url) is None:
         raise HTTPException(status_code=400, detail="GitHub havolasi noto'g'ri")
+    if body.submission_url and await _repo_taken_by_outsider(db, body.submission_url, team_id):
+        raise HTTPException(status_code=400, detail=REPO_TAKEN_MSG)
+    if body.submission_files:
+        if not _ZIP_REF_RE.match(body.submission_files):
+            raise HTTPException(status_code=400, detail=BAD_ZIP_REF_MSG)
+        if await _zip_ref_used_elsewhere(db, body.submission_files, task_id=task_id):
+            raise HTTPException(status_code=400, detail=ZIP_TAKEN_MSG)
     if body.submission_url and await github_repo_is_missing(body.submission_url):
         # Without this the AI is told "code unreadable" and scores at most 30, and the student only finds out
         # after the review (one student sent ~20 submissions before noticing).
@@ -898,6 +973,7 @@ async def submit_task(
                    "va havolani qayta yuboring",
         )
 
+    replaced_zip = task.submission_files if task.submission_files != body.submission_files else None
     task.submission_url = body.submission_url
     task.submission_files = body.submission_files
     task.submitted_at = utcnow()
@@ -928,6 +1004,9 @@ async def submit_task(
     # The AI review takes up to ~80 s: run it in the background and answer
     # right away with review_state="checking"; the result reaches the page
     # over the team websocket (broadcast after the review).
+    if replaced_zip:
+        await _remove_zip_if_unused(db, replaced_zip)
+
     spawn_background_task(_review_in_background(task_id, team_id, review_task_submission))
     # Same MissingGreenlet crash as reassign_task below, on the same
     # uncached task.assigned_student access inside _task_read — this is
@@ -1151,6 +1230,7 @@ async def delete_task(
         payload_json=json.dumps({"task_id": task_id, "title": task.title}),
     ))
     deleted_order = task.order
+    deleted_zip = task.submission_files
     await db.delete(task)
     await db.flush()
 
@@ -1174,6 +1254,8 @@ async def delete_task(
         team.status = TeamStatus.forming
 
     await db.commit()
+    if deleted_zip:
+        await _remove_zip_if_unused(db, deleted_zip)
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)
 
@@ -1209,10 +1291,13 @@ async def delete_all_tasks(
         actor_student_id=teacher.id, event_type="task_deleted",
         payload_json=json.dumps({"count": len(tasks), "bulk": True}),
     ))
+    zips = [t.submission_files for t in tasks if t.submission_files]
     for task in tasks:
         await db.delete(task)
     team.status = TeamStatus.forming
     await db.commit()
+    for ref in zips:
+        await _remove_zip_if_unused(db, ref)
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)
 
@@ -1414,7 +1499,7 @@ async def finalize_team(
     # The final Project goes through the AI review, which rejects a project with
     # no repository outright. Refuse BEFORE anything is created.
     github_url = (body.github_url or "").strip()
-    if not github_url.lower().startswith(("http://", "https://")):
+    if parse_github_url(github_url) is None:
         raise HTTPException(
             status_code=400,
             detail="Yakuniy loyiha uchun GitHub havolasini kiriting (https://github.com/...)",

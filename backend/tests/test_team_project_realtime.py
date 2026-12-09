@@ -232,7 +232,7 @@ async def test_submit_task_triggers_broadcast(async_client, team_with_task, _pat
     resp = await async_client.post(
         f"{BASE}/teams/{fx['team_id']}/tasks/{fx['task_id']}/submit",
         headers=fx["student_headers"][0],
-        json={"submission_url": "https://github.com/example/repo"},
+        json={"submission_url": f"https://github.com/example/repo-{uuid.uuid4().hex[:8]}"},
     )
     assert resp.status_code == 200, resp.text
     assert team_mock.await_args.args[0] == fx["team_id"]

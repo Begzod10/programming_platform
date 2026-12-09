@@ -10,6 +10,7 @@ visible failure + student retry (items 4, 5, 8 of the 2026-12-07 review).
 - the student can retry a failed review, at most once per cooldown window.
 """
 import asyncio
+import uuid
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -52,7 +53,7 @@ async def test_submit_returns_immediately_and_reviews_in_background(async_client
     with p1, p2:
         resp = await asyncio.wait_for(async_client.post(
             f"{BASE}/teams/{team.id}/tasks/{task.id}/submit",
-            json={"submission_url": "https://github.com/acme/repo"}, headers=headers,
+            json={"submission_url": f"https://github.com/acme/bg-{uuid.uuid4().hex[:8]}"}, headers=headers,
         ), timeout=5)
         assert resp.status_code == 200, resp.text
         assert resp.json()["status"] == "submitted"
@@ -74,7 +75,7 @@ async def test_resubmit_while_review_is_running_is_rejected(async_client, db_ses
     with p1, p2:
         resp = await async_client.post(
             f"{BASE}/teams/{team.id}/tasks/{task.id}/submit",
-            json={"submission_url": "https://github.com/acme/other"}, headers=headers,
+            json={"submission_url": f"https://github.com/acme/other-{uuid.uuid4().hex[:8]}"}, headers=headers,
         )
     assert resp.status_code == 409, resp.text
     review.assert_not_awaited()
@@ -92,7 +93,7 @@ async def test_resubmit_is_allowed_once_a_review_has_failed(async_client, db_ses
     with p1, p2:
         resp = await async_client.post(
             f"{BASE}/teams/{team.id}/tasks/{task.id}/submit",
-            json={"submission_url": "https://github.com/acme/other"}, headers=headers,
+            json={"submission_url": f"https://github.com/acme/other-{uuid.uuid4().hex[:8]}"}, headers=headers,
         )
         await _drain_background()
     assert resp.status_code == 200, resp.text
