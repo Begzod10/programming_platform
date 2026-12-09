@@ -215,7 +215,6 @@ def _skill_check(*needed: str):
 
 _LOCKED = [
     ("react_ts", "React + TypeScript", "React + TypeScript"),
-    ("openapi", "OpenAPI / Postman", "OpenAPI / Postman"),
     ("ai", "AI integratsiya", "Интеграция AI"),
     ("userbot", "Telegram userbot", "Telegram userbot"),
     ("git_workflow", "Git workflow (PR / code review)", "Git workflow (PR / code review)"),
@@ -235,6 +234,8 @@ REQUIREMENTS: list[Requirement] = [
                 False, _skill_check("migrations")),
     Requirement("docker_ci", "Docker + CI (GitHub Actions yashil)", "Docker + CI (GitHub Actions зелёный)",
                 False, _skill_check("docker", "ci")),
+    Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
+                False, _skill_check("openapi")),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
 

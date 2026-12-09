@@ -81,3 +81,29 @@ def test_zip_snapshot_lists_all_paths(tmp_path, monkeypatch):
     snap = grs.fetch_zip_snapshot("/uploads/projects/s.zip")
     assert sorted(snap["all_paths"]) == ["proj/Dockerfile", "proj/app.py", "proj/tests/test_app.py"]
     assert snap["ci_conclusion"] is None
+
+
+async def test_snapshot_reads_the_openapi_spec_text():
+    get, calls = _router(["backend/app.py", "openapi.yaml"])
+    with patch.object(grs, "_gh_get", new=get), patch.object(grs.httpx, "AsyncClient", return_value=_client()):
+        snap = await grs.fetch_github_snapshot(URL)
+    assert snap["spec_text"] == "print(1)"          # the router serves this body for every file
+    assert any("/contents/openapi.yaml" in c for c in calls)
+
+
+async def test_no_spec_file_means_no_spec_text():
+    get, _ = _router(["backend/app.py"])
+    with patch.object(grs, "_gh_get", new=get), patch.object(grs.httpx, "AsyncClient", return_value=_client()):
+        snap = await grs.fetch_github_snapshot(URL)
+    assert snap["spec_text"] is None
+
+
+def test_zip_snapshot_reads_the_spec(tmp_path, monkeypatch):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("proj/app.py", "print(1)")
+        zf.writestr("proj/openapi.yaml", "openapi: 3.0.0")
+    zpath = tmp_path / "s.zip"
+    zpath.write_bytes(buf.getvalue())
+    monkeypatch.setattr(grs, "_resolve_zip_path", lambda _url: zpath)
+    assert grs.fetch_zip_snapshot("/uploads/projects/s.zip")["spec_text"] == "openapi: 3.0.0"
