@@ -126,13 +126,16 @@ _THEME_NEEDS = {
 }
 
 
-def lesson_needs(theme: str, family: str) -> dict:
-    """{"frontend": [needs], "backend": [needs]} for a theme and backend family."""
+def lesson_needs(theme: str, family: str, frontend: str | None = None) -> dict:
+    """{"frontend": [needs], "backend": [needs]} for a theme and backend family. A React + TypeScript
+    frontend (`frontend == "react_ts"`) has no lesson needs: the stack itself already requires the React and
+    TypeScript courses, and the vanilla DOM lessons do not apply to it."""
     if family == "aiogram":
         return {"frontend": [], "backend": list(_AIOGRAM_BASE) + list(BOT_THEME_DATA[theme]["needs"])}
     t = _THEME_NEEDS[theme]
     base = {"flask": _FLASK_BASE, "express": _EXPRESS_BASE, "django": _DJANGO_BASE, "fastapi": _FASTAPI_BASE}[family]
-    return {"frontend": list(t["frontend"]), "backend": list(base) + list(t.get(family, []))}
+    front = [] if frontend == "react_ts" else list(t["frontend"])
+    return {"frontend": front, "backend": list(base) + list(t.get(family, []))}
 
 
 class BlueprintMissing(Exception):
@@ -536,8 +539,54 @@ _FAMILIES = {
 }
 
 
+_REACT_BACKEND = {"react_fastapi": "fastapi", "react_express": "express"}
+
+
 def backend_family(stack_key: str) -> str:
+    if stack_key in _REACT_BACKEND:
+        return _REACT_BACKEND[stack_key]
     return stack_key if stack_key in ("express", "django", "fastapi", "aiogram") else "flask"
+
+
+def frontend_family(stack_key: str) -> str | None:
+    """"react_ts" for the React + TypeScript stacks, None for plain-JS pages (and bots)."""
+    return "react_ts" if stack_key in _REACT_BACKEND else None
+
+
+# React + TypeScript frontend (Vite + react-router). The frontend skeleton (build config, entry, router) is
+# one piece owned by one member; every vanilla page script becomes a typed page component.
+REACT_FRONTEND_SKELETON = ["frontend/package.json", "frontend/tsconfig.json", "frontend/vite.config.ts",
+                           "frontend/index.html", "frontend/src/main.tsx", "frontend/src/App.tsx"]
+REACT_RUN = "cd frontend && npm install && npm run dev  (Vite, http://localhost:5173; backend CORS allows it)"
+
+
+def _pascal(stem: str) -> str:
+    return "".join(part[:1].upper() + part[1:] for part in stem.split("_") if part)
+
+
+def _react_frontend(vanilla: list[str]) -> list[str]:
+    """Vanilla page files -> React + TS files: api.js -> src/api.ts, auth.js -> src/auth.ts + pages/Login.tsx,
+    js/<page>.js -> src/pages/<Page>.tsx, css -> src/styles.css; plus entity types in src/types.ts."""
+    pages = []
+    for f in vanilla:
+        if not (f.startswith("frontend/js/") and f.endswith(".js")):
+            continue
+        stem = f.rsplit("/", 1)[-1][:-3]
+        if stem in ("api", "auth"):
+            continue
+        pages.append(f"frontend/src/pages/{_pascal(stem)}.tsx")
+    return (list(REACT_FRONTEND_SKELETON) + ["frontend/src/api.ts", "frontend/src/auth.ts", "frontend/src/types.ts",
+                                             "frontend/src/pages/Login.tsx"] + pages + ["frontend/src/styles.css"])
+
+
+def _react_variant(base: dict) -> dict:
+    bp = copy.deepcopy(base)
+    bp["frontend_family"] = "react_ts"
+    bp["files"]["frontend"] = _react_frontend(base["files"]["frontend"])
+    bp["frontend_skeleton"] = list(REACT_FRONTEND_SKELETON)
+    bp["run"] = {**bp["run"], "frontend": REACT_RUN}
+    bp["requires"] = lesson_needs(base["theme"], base["backend_family"], "react_ts")
+    return bp
 
 
 def _build(theme: str, family: str) -> dict:
@@ -575,9 +624,10 @@ BLUEPRINTS.update({(theme, "aiogram"): _build_bot(theme) for theme in BOT_THEME_
 def get_blueprint(theme: str, stack_key: str) -> dict:
     """A fresh copy (callers may serialize or annotate it). Raises BlueprintMissing."""
     try:
-        return copy.deepcopy(BLUEPRINTS[(theme, backend_family(stack_key))])
+        base = BLUEPRINTS[(theme, backend_family(stack_key))]
     except KeyError:
         raise BlueprintMissing(f"{theme}/{backend_family(stack_key)}")
+    return _react_variant(base) if frontend_family(stack_key) == "react_ts" else copy.deepcopy(base)
 
 
 def endpoint_ids(blueprint: dict) -> list[str]:

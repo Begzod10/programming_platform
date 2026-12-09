@@ -23,8 +23,11 @@ HTML_ONLY = member(html_css="Advanced")
 
 
 def test_the_stacks_are_exactly_the_ones_with_a_blueprint_family():
-    assert [s["key"] for s in TECH_STACKS] == ["vanilla", "express", "django", "fastapi", "aiogram"]
-    assert all("React" not in s["label"] and "Vue" not in s["label"] for s in TECH_STACKS)
+    assert [s["key"] for s in TECH_STACKS] == ["vanilla", "express", "django", "fastapi", "react_fastapi", "react_express",
+                                               "aiogram"]
+    assert all("Vue" not in s["label"] for s in TECH_STACKS)
+    # React appears only on the React + TypeScript stacks, which have their own blueprint variant
+    assert [s["key"] for s in TECH_STACKS if "React" in s["label"]] == ["react_fastapi", "react_express"]
 
 
 def test_flask_stack_needs_javascript_and_a_flask_or_python_member():
@@ -88,7 +91,7 @@ def test_a_team_that_fits_several_backends_gets_a_spread_of_them():
     assert seen == {"vanilla"}                       # a fitting draw is kept...
     from app.services.team_project_service import _cycle_sample
     draws = {_cycle_sample(TECH_STACKS, 1, avoid_key=None)[0]["key"] for _ in range(60)}
-    assert draws == {"vanilla", "express", "django", "fastapi", "aiogram"}  # ...and the random draw covers every backend
+    assert draws == {s["key"] for s in TECH_STACKS}   # ...and the random draw covers every stack
 
 
 def test_pick_raises_when_nothing_fits():
@@ -100,7 +103,9 @@ def test_every_stack_declares_requirements_and_a_kind():
     assert all(s["requires"]["backend"] and s["kind"] in ("web", "bot") for s in TECH_STACKS)
     # only the bot stack has no frontend, and the web stacks all demand JavaScript
     assert [s["key"] for s in TECH_STACKS if s["requires"]["frontend"] is None] == ["aiogram"]
-    assert all(s["requires"]["frontend"] == "javascript" for s in TECH_STACKS if s["kind"] == "web")
+    assert all(s["requires"]["frontend"] == "javascript" for s in TECH_STACKS
+               if s["kind"] == "web" and not s.get("frontend_family"))
+    assert all(s["requires"]["frontend"] == ["react", "typescript"] for s in TECH_STACKS if s.get("frontend_family"))
 
 
 def test_aiogram_stack_fits_a_team_with_an_aiogram_member_and_nobody_knows_javascript():

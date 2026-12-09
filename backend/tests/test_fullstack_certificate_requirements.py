@@ -176,8 +176,8 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
     s, _ = await _setup(async_client, db_session)
     reqs = await fc.compute_requirements(db_session, s)
     assert len(reqs) == 15
-    assert sum(1 for r in reqs if r["locked"]) == 3
-    assert {r["key"] for r in reqs if r["locked"]} == {"react_ts", "ai", "userbot"}
+    assert sum(1 for r in reqs if r["locked"]) == 2
+    assert {r["key"] for r in reqs if r["locked"]} == {"ai", "userbot"}
     for r in reqs:
         if r["locked"]:
             assert r["done"] is False and r["progress"] == "" and r["evidence"] == []

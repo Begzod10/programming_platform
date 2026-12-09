@@ -131,7 +131,8 @@ def stack_fits(stack: dict, skills: List[dict]) -> bool:
     frontend = req["frontend"]
     if frontend is None:                      # a bot has no frontend
         return have_backend
-    have_frontend = sum(1 for m in skills if m.get(frontend) is not None and m[frontend].has)
+    needed = [frontend] if isinstance(frontend, str) else list(frontend)
+    have_frontend = sum(1 for m in skills if all(m.get(a) is not None and m[a].has for a in needed))
     return have_frontend > 0 and have_frontend * 2 >= len(skills) and have_backend
 
 
@@ -144,7 +145,13 @@ def pick_stacks_for_teams(
     picks: List[dict] = []
     for i, skills in enumerate(member_skills):
         choice = drawn[i]
-        if not stack_fits(choice, skills):
+        # React + TypeScript first: the Full Stack certificate needs it and few teams can do it.
+        react = [s for s in TECH_STACKS if s.get("frontend_family") == "react_ts" and stack_fits(s, skills)]
+        if react:
+            if choice not in react:
+                varied = [s for s in react if not picks or s["key"] != picks[-1]["key"]]
+                choice = rng.choice(varied or react)
+        elif not stack_fits(choice, skills):
             fitting = [s for s in TECH_STACKS if stack_fits(s, skills)]
             if not fitting:
                 raise NoFittingStack()
@@ -231,14 +238,15 @@ async def create_team_project(
         )
 
     # Themes AFTER stacks: what a team must have studied depends on the backend family.
-    from app.services.team_project_blueprints import BlueprintMissing, backend_family, lesson_needs
+    from app.services.team_project_blueprints import BlueprintMissing, backend_family, frontend_family, lesson_needs
     from app.services.team_project_skills import completed_lessons_by_student, unmet_needs
     done_by_student = await completed_lessons_by_student(db, [s.id for s in students])
     member_done = [[done_by_student.get(s.id, []) for s in members] for members in chunks]
 
     def _gaps(team_idx: int, theme_key: str) -> list:
         try:
-            requires = lesson_needs(theme_key, backend_family(stacks[team_idx]["key"]))
+            key = stacks[team_idx]["key"]
+            requires = lesson_needs(theme_key, backend_family(key), frontend_family(key))
         except (KeyError, BlueprintMissing):
             return []
         return unmet_needs(requires, member_done[team_idx])

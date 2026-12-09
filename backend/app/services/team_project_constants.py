@@ -71,6 +71,15 @@ TECH_STACKS = [
      "requires": {"frontend": "javascript", "backend": ["django"]}},
     {"key": "fastapi", "kind": "web", "label": "Vanilla JS + FastAPI", "frontend": "Vanilla JS", "backend": "FastAPI",
      "requires": {"frontend": "javascript", "backend": ["fastapi"]}},
+    # React + TypeScript (Full Stack phase 2): the same API contract as the plain stack of that backend, a
+    # Vite + react-router frontend. `requires.frontend` is a LIST: at least half of the team must have
+    # finished every one of these areas. A team that fits a React stack always gets one (pick_stacks_for_teams).
+    {"key": "react_fastapi", "kind": "web", "frontend_family": "react_ts", "label": "React + TypeScript + FastAPI",
+     "frontend": "React + TypeScript", "backend": "FastAPI",
+     "requires": {"frontend": ["react", "typescript"], "backend": ["fastapi"]}},
+    {"key": "react_express", "kind": "web", "frontend_family": "react_ts", "label": "React + TypeScript + Node/Express",
+     "frontend": "React + TypeScript", "backend": "Node/Express",
+     "requires": {"frontend": ["react", "typescript"], "backend": ["node"]}},
     # A Telegram bot has no frontend: `requires.frontend` is None, the backend skill is the aiogram course
     # (not the whole `telegram` area, which also holds the Telethon/Pyrogram userbot courses).
     {"key": "aiogram", "kind": "bot", "label": "Telegram bot (aiogram)", "frontend": "—", "backend": "aiogram",
@@ -138,6 +147,11 @@ def course_in_area(course_title: str, area: str) -> bool:
 
 THEMES_BY_KEY = {t["key"]: t for t in THEMES}
 TECH_STACKS_BY_KEY = {s["key"]: s for s in TECH_STACKS}
+REACT_TS = "react_ts"   # frontend_family of the React + TypeScript stacks
+
+
+def is_react_stack(stack_key) -> bool:
+    return TECH_STACKS_BY_KEY.get(stack_key or "", {}).get("frontend_family") == REACT_TS
 
 # Shared between team_project_service.py (lead picking) and
 # team_project_planner.py (plan validation) — both need to compare

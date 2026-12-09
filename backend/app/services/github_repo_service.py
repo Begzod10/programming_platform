@@ -172,7 +172,7 @@ def _priority_score(path: str) -> int:
     if full.endswith(".py") and full.count("/") <= 2:
         return 5
     # Tier 6: anything else worth reading (text by extension)
-    if full.endswith((".js", ".ts", ".css", ".md", ".yml", ".yaml", ".toml", ".sh")):
+    if full.endswith((".js", ".ts", ".tsx", ".jsx", ".css", ".md", ".yml", ".yaml", ".toml", ".sh")):
         return 6
     return 9  # unknown / low value
 

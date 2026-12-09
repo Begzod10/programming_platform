@@ -31,7 +31,7 @@ async def test_teacher_sees_only_own_defenses(async_client, db_session, all_done
     items = r.json()
     assert [i["id"] for i in items] == [did]
     assert items[0]["status"] == REQUESTED
-    assert len(items[0]["requirements"]) == 12
+    assert len(items[0]["requirements"]) == 13
     assert "student_full_name" in items[0] and "checks" in items[0]
     other = (await async_client.get(f"{BASE}/teacher/defenses", headers=oh)).json()
     assert did not in [i["id"] for i in other]
@@ -62,7 +62,7 @@ async def test_all_four_pass_issues_certificate(async_client, db_session, all_do
     cert = (await db_session.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).scalar_one()
     assert cert.issued_by_teacher_id == tid and cert.defense_id == did
-    assert len(json.loads(cert.evidence_json)) == 12
+    assert len(json.loads(cert.evidence_json)) == 13
     notes = (await db_session.execute(
         select(Notification).where(Notification.student_id == sid,
                                    Notification.type == "fullstack_result"))).scalars().all()
@@ -208,7 +208,7 @@ async def test_defense_request_integrity_error_maps_to_409(async_client, db_sess
 
 async def test_certificate_evidence_excludes_locked_items(async_client, db_session, all_done, monkeypatch):
     sid, sh, tid, th, did = await _open_defense(async_client, db_session, "fdc_lk")
-    locked = fc.Requirement("react_ts", "React + TypeScript", "React + TypeScript", True, None)
+    locked = fc.Requirement("ai_extra", "AI", "AI", True, None)
     monkeypatch.setattr(fc, "REQUIREMENTS", list(fc.REQUIREMENTS) + [locked])
     r = await async_client.post(f"{BASE}/teacher/defenses/{did}/decide",
                                 headers=th, json={"decision": "approve", "checks": ALL_OK})
@@ -216,4 +216,4 @@ async def test_certificate_evidence_excludes_locked_items(async_client, db_sessi
     cert = (await db_session.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).scalar_one()
     ev = json.loads(cert.evidence_json)
-    assert len(ev) == 12 and "react_ts" not in [e["key"] for e in ev]
+    assert len(ev) == 13 and "ai_extra" not in [e["key"] for e in ev]
