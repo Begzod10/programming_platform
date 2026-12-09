@@ -26,8 +26,8 @@ from app.services.openapi_check import check_spec, is_spec_path
 
 logger = logging.getLogger(__name__)
 
-SKILL_TAGS = ("css_framework", "tests", "migrations", "docker", "ci_config", "openapi_spec")
-_AI_TAGS = ("css_framework", "tests", "migrations", "docker")   # ci is decided by GitHub Actions
+SKILL_TAGS = ("css_framework", "tests", "migrations", "docker", "ci_config", "openapi_spec", "react", "typescript")
+_AI_TAGS = ("css_framework", "tests", "migrations", "docker", "react", "typescript")   # ci: GitHub Actions decides
 _CONFIRM_TIMEOUT_S = 40
 
 _IGNORED = re.compile(r"(^|/)(node_modules|venv|\.venv|env|vendor|vendors|site-packages|dist|build)/", re.I)
@@ -39,7 +39,12 @@ _PATH_RULES = {
     "migrations": re.compile(r"(^|/)(migrations|alembic/versions)/(versions/)?[^/]+\.(py|js|ts|sql)$", re.I),
     "docker": re.compile(r"(^|/)(dockerfile(\.[\w-]+)?|docker-compose\.ya?ml|compose\.ya?ml)$", re.I),
     "ci_config": re.compile(r"^\.github/workflows/[^/]+\.ya?ml$", re.I),
+    "react": re.compile(r"\.(tsx|jsx)$", re.I),
+    # TypeScript: real .ts/.tsx sources (not only .d.ts declarations) AND a tsconfig.json (checked in detect).
+    "typescript": re.compile(r"(?<!\.d)\.tsx?$", re.I),
 }
+_TSCONFIG = re.compile(r"(^|/)tsconfig(\.[\w-]+)?\.json$", re.I)
+_REACT_CONTENT = re.compile(r"""from\s+['"]react(-dom)?(/client)?['"]|require\(\s*['"]react['"]\s*\)""")
 _NOT_A_TEST = re.compile(r"(^|/)(__init__|conftest)\.py$", re.I)
 _NOT_A_MIGRATION = re.compile(r"(^|/)__init__\.py$", re.I)
 _CSS_CONTENT = re.compile(
@@ -54,6 +59,9 @@ _TAG_QUESTIONS = {
     "tests": "tests — haqiqiy, ma'noli avtomatik testlar bormi (bo'sh yoki faqat `assert True` emas)?",
     "migrations": "migrations — baza sxemasi migratsiyalar bilan quriladimi (bog'langan jadvallar, bo'sh fayl emas)?",
     "docker": "docker — Dockerfile/compose loyihani haqiqatan ishga tushiradimi (bo'sh yoki namuna emas)?",
+    "react": "react — sahifalar React funksional komponentlari (hook'lar, react-router) bilan haqiqatan qurilganmi?",
+    "typescript": "typescript — TypeScript haqiqatan ishlatilganmi: props/state va API javoblari interfeys/type "
+                  "bilan tiplangan, hamma joy `any` emas?",
 }
 
 
@@ -75,6 +83,10 @@ def detect_skill_signals(paths: Iterable, content_text: str = "") -> list[str]:
     """Sorted skill tags the file list (and, for CSS frameworks, the code) shows."""
     clean = _clean_paths(paths)
     tags = {tag for tag in SKILL_TAGS if tag in _PATH_RULES and _matching_paths(clean, tag)}
+    if "typescript" in tags and not any(_TSCONFIG.search(p) for p in clean):
+        tags.discard("typescript")
+    if "react" not in tags and _REACT_CONTENT.search(content_text or ""):
+        tags.add("react")
     if any(is_spec_path(p) for p in clean):
         tags.add("openapi_spec")
     if "css_framework" not in tags and _CSS_CONTENT.search(content_text or ""):

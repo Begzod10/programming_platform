@@ -200,6 +200,9 @@ def _blueprint_block(blueprint: dict, members_summary: list[dict]) -> str:
     )
     files = blueprint["files"]
     lead = skeleton_owner_index(members_summary, blueprint)
+    react_rule = ("\n- Frontend React + TypeScript (Vite, react-router): `.ts`/`.tsx` fayllar skill_area react bo'ladi va FAQAT "
+                  f"React va TypeScript kurslarini tugatgan a'zoga beriladi; frontend skeleti {blueprint.get('frontend_skeleton')} "
+                  "bitta vazifada bo'ladi.") if is_react_blueprint(blueprint) else ""
     return f"""
 JAMOA SHARTNOMASI (TAYYOR — o'zgartirma, faqat vazifalarga bo'l):
 base_url: {blueprint['base_url']} · token kaliti (localStorage): {blueprint['auth']['token_key']} · {blueprint['auth']['header']}
@@ -211,7 +214,7 @@ SHARTNOMA QOIDALARI:
 - Endpoint yo'llari, nomlari va javob shakllarini O'ZGARTIRMA va yangisini O'YLAB TOPMA.
 - `interface_contract.produces` va `consumes` — FAQAT yuqoridagi endpoint `id` lari (aynan shunday yozilgan). Endpointni qaysi vazifa yaratsa (backend) — o'sha `produces`ga, uni chaqirgan vazifa `consumes`ga yozadi. Har endpoint aynan bitta vazifada `produces` bo'ladi.
 - `interface_contract.files` — faqat yuqoridagi fayl ro'yxatlaridan; HAR BIR fayl aynan BITTA vazifada bo'lsin (ikki a'zoga bitta fayl berilmasin). Skelet fayllari faqat skelet egasining (yuqorida ko'rsatilgan a'zo) vazifasida bo'lsin.
-- `interface_contract.skill_area` — vazifa uchun kerak soha: html_css, javascript, python, flask, django, fastapi, node, sql dan biri. Frontend sahifalar odatda javascript (faqat markup/CSS bo'lsa html_css), Flask backend flask, Django backend django, FastAPI backend fastapi, Express backend node.
+- `interface_contract.skill_area` — vazifa uchun kerak soha: html_css, javascript, python, flask, django, fastapi, node, sql dan biri. Frontend sahifalar odatda javascript (faqat markup/CSS bo'lsa html_css), Flask backend flask, Django backend django, FastAPI backend fastapi, Express backend node.{react_rule}
 - Frontend vazifalari backend tayyor bo'lishini kutmasin: shartnomadagi javob shaklida lokal soxta ma'lumot bilan ishlasin.
 {_member_area_table(members_summary)}"""
 
@@ -528,9 +531,23 @@ def _member_level_for(member: dict, task: dict) -> str:
 _BACKEND_AREAS = {"flask": ["flask", "python"], "express": ["node"], "django": ["django"], "fastapi": ["fastapi"],
                   "aiogram": ["aiogram"]}
 _CODE_FILE_EXT = {
-    ".js": {"javascript", "node", "react"}, ".jsx": {"javascript", "react"}, ".ts": {"javascript", "node", "react"},
-    ".tsx": {"javascript", "react"}, ".py": {"python", "flask", "django", "fastapi", "aiogram"},
+    ".js": {"javascript", "node", "react"}, ".jsx": {"javascript", "react"}, ".ts": {"typescript", "react"},
+    ".tsx": {"react", "typescript"}, ".py": {"python", "flask", "django", "fastapi", "aiogram"},
 }
+# React + TypeScript blueprints: typed frontend code (.ts/.tsx under frontend/) needs BOTH courses.
+_REACT_TS_AREAS = ("react", "typescript")
+
+
+def is_react_blueprint(blueprint: Optional[dict]) -> bool:
+    return bool(blueprint) and blueprint.get("frontend_family") == "react_ts"
+
+
+def is_react_code_file(path: str) -> bool:
+    return path.startswith("frontend/") and path.endswith((".ts", ".tsx"))
+
+
+def can_write_react(member: dict) -> bool:
+    return all(_has_area(member, a) for a in _REACT_TS_AREAS)
 from app.services.team_project_constants import SKILL_AREAS as _SKILL_AREAS  # noqa: E402
 
 
@@ -630,6 +647,26 @@ def _validate_blueprint_rules(tasks: list, members_summary: list[dict], blueprin
         elif len(set(producers[ep])) > 1:
             errors.append(f"Endpoint {ep!r} is produced by more than one task {sorted(set(producers[ep]))}.")
 
+    if is_react_blueprint(blueprint):
+        for idx, task in enumerate(tasks):
+            if not isinstance(task, dict):
+                continue
+            member_idx = task.get("assign_to_member_index")
+            if not (isinstance(member_idx, int) and 0 <= member_idx < len(members_summary)):
+                continue
+            member = members_summary[member_idx]
+            react_files = [f for f in ((task.get("interface_contract") or {}).get("files") or [])
+                           if isinstance(f, str) and is_react_code_file(f)]
+            if react_files and member.get("area_levels") and not can_write_react(member):
+                errors.append(
+                    f"Task {idx}: React + TypeScript files ({react_files[0]}) go to {member.get('full_name')}, who has not "
+                    "finished both the React and the TypeScript course — give them to a member who has."
+                )
+        fs_holders = {i for f in blueprint.get("frontend_skeleton") or [] for i in owners_of_file.get(_norm_file(f), [])}
+        if len(fs_holders) > 1:
+            errors.append(f"Frontend skeleton files {blueprint['frontend_skeleton']} must all be in ONE task, "
+                          f"not in tasks {sorted(fs_holders)}.")
+
     skeleton = [_norm_file(f) for f in groups["skeleton"]]
     owner = skeleton_owner_index(members_summary, blueprint)
     for key in skeleton:
@@ -680,6 +717,14 @@ _MIGRATION_CRITERIA = (
     "Схема базы создаётся миграциями (Django migrations / Alembic / Flask-Migrate), файлы миграций есть в репозитории",
 )
 _MODEL_FILES = ("models.py",)
+_REACT_TYPES_CRITERIA = (
+    "Komponent props, state va API javoblari TypeScript interfeyslari (src/types.ts) bilan tiplangan, `any` ishlatilmagan",
+    "Props, state компонентов и ответы API типизированы интерфейсами TypeScript (src/types.ts), `any` не используется",
+)
+_REACT_SKELETON_CRITERIA = (
+    "`npm install && npm run dev` bilan frontend ishga tushadi, `npm run build` (tsc) xatosiz o'tadi, react-router har sahifaga yo'l beradi",
+    "Фронтенд запускается через `npm install && npm run dev`, `npm run build` (tsc) проходит без ошибок, react-router ведёт на каждую страницу",
+)
 
 
 def _tests_criteria(blueprint: dict) -> tuple[str, str]:
@@ -735,6 +780,11 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
                 add(task, *_BOT_SKELETON_CRITERIA)
         if any(f.startswith("frontend/") for f in files) and not any(f.startswith("backend/") for f in files):
             add(task, *_MOCK_CRITERIA)
+        if is_react_blueprint(blueprint):
+            if any(is_react_code_file(f) for f in files):
+                add(task, *_REACT_TYPES_CRITERIA)
+            if "frontend/src/App.tsx" in files:
+                add(task, *_REACT_SKELETON_CRITERIA)
         _augment_fullstack(task, files, task.get("assign_to_member_index") == owner_member, blueprint, add)
 
 
@@ -914,6 +964,9 @@ def validate_plan(plan: dict, members_summary: list[dict], *, require_level_matc
 
     # A task must not lean on a framework/library its assignee never studied.
     # Only checked when members carry a skill summary (manual plans don't).
+    # On a React + TypeScript blueprint React/TypeScript ARE the stack: who may write that code is checked by
+    # file (only members with both courses), so a teammate's CSS task may mention React.
+    skip_rules = {"React", "TypeScript"} if is_react_blueprint(blueprint) else set()
     if all("summary" in m for m in members_summary):
         for idx, task in enumerate(tasks):
             if not isinstance(task, dict):
@@ -925,7 +978,7 @@ def validate_plan(plan: dict, members_summary: list[dict], *, require_level_matc
             member = members_summary[member_idx]
             own = member.get("summary") or ""
             for kind, name, in_task, has in _FRAMEWORK_RULES:
-                if not in_task.search(text) or has.search(own):
+                if name in skip_rules or not in_task.search(text) or has.search(own):
                     continue
                 if kind == "stack" and not any(has.search(m.get("summary") or "") for m in members_summary):
                     continue   # nobody has it; somebody has to build it

@@ -15,7 +15,8 @@ import re
 
 from app.services.team_project_constants import SKILL_AREAS
 from app.services.team_project_planner import (
-    _BACKEND_AREAS, _CODE_FILE_EXT, _beginner_markup_task, _has_area, _norm_file, skeleton_owner_index,
+    _BACKEND_AREAS, _CODE_FILE_EXT, _beginner_markup_task, _has_area, _norm_file, can_write_react,
+    is_react_blueprint, is_react_code_file, skeleton_owner_index,
 )
 
 LEVELS = {"Beginner": 0, "Intermediate": 1, "Advanced": 2}
@@ -83,6 +84,19 @@ def _split_frontend(frontend: list[str]) -> tuple[list[str], list[str]]:
     return markup, scripts
 
 
+_FRONTEND_CODE_EXT = (".js", ".ts", ".tsx")
+
+
+def _page_stem(path: str) -> str:
+    """'frontend/js/booking_form.js' and 'frontend/src/pages/BookingForm.tsx' -> 'booking_form'."""
+    stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", stem).lower()
+
+
+def _frontend_scripts(files: list[str], skip: set) -> list[str]:
+    return [f for f in files if f.startswith("frontend/") and f.endswith(_FRONTEND_CODE_EXT) and f not in skip]
+
+
 def _endpoint_groups(blueprint: dict) -> dict[str, list[str]]:
     groups: dict[str, list[str]] = {}
     for e in blueprint["endpoints"]:
@@ -93,9 +107,11 @@ def _endpoint_groups(blueprint: dict) -> dict[str, list[str]]:
 def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     n = len(members)
     files = blueprint["files"]
+    react = is_react_blueprint(blueprint)
     family_areas = _BACKEND_AREAS.get(blueprint.get("backend_family"), [])
-    preferred = list(family_areas) + ["javascript", "html_css"]
+    preferred = list(family_areas) + (["react", "typescript"] if react else []) + ["javascript", "html_css"]
     owner = skeleton_owner_index(members, blueprint)
+    fskel = list(blueprint.get("frontend_skeleton") or [])
 
     held: list[list[str]] = [[] for _ in range(n)]
     weight = [0] * n
@@ -106,12 +122,15 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     held[owner] += skeleton
     weight[owner] += 2
 
-    markup, scripts = _split_frontend(list(files["frontend"]))
+    markup, scripts = _split_frontend([f for f in files["frontend"] if f not in fskel])
     backend_units = [("backend", f) for f in files["backend"]]
     unit_order = backend_units + [("js", f) for f in scripts] + [("markup", f) for f in markup]
     unassigned = list(unit_order)
 
     def feasible(i: int, unit_file: str) -> bool:
+        # React + TypeScript code needs both courses (React alone or plain JavaScript is not enough).
+        if react and is_react_code_file(unit_file) and not can_write_react(members[i]):
+            return False
         # Express routes are .js, the same language as the frontend: a JavaScript-only member could formally cover
         # them but has never studied Express, so server .js files need the backend's own course (node).
         # (Python server files are already limited to Python-family areas by the extension check.)
@@ -124,6 +143,20 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
         held[i].append(unit[1])
         weight[i] += 1 if unit[0] == "markup" else 2
         unassigned.remove(unit)
+
+    # The React frontend skeleton (build config, entry, router) is one piece: the integrator when they can
+    # write React + TypeScript, otherwise the strongest member who can.
+    if fskel:
+        def react_rank(i: int):
+            lv = members[i].get("area_levels") or {}
+            return (i == owner, min(LEVELS.get(lv.get(a, "Beginner"), 0) for a in ("react", "typescript")), -i)
+        able = [i for i in range(n) if can_write_react(members[i])
+                and _area_for(members[i], held[i] + fskel, members, preferred) is not None]
+        if not able:
+            raise AssignmentImpossible("nobody can own the React frontend skeleton")
+        fs_owner = max(able, key=react_rank)
+        held[fs_owner] += fskel
+        weight[fs_owner] += 2
 
     # Pass 1: everybody gets a piece. The weakest members (fewest finished areas) choose first and
     # take the lightest pieces they can do; stronger members take backend / script pieces.
@@ -155,8 +188,7 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
         for prefix, ids in groups.items():
             produces[by_stem.get(prefix, by_stem.get("start", owner))] += ids
     else:
-        script_owner = {f.rsplit("/", 1)[-1].rsplit(".", 1)[0]: i for i in range(n) for f in held[i]
-                        if f.startswith("frontend/") and _ext(f) == ".js"}
+        script_owner = {_page_stem(f): i for i in range(n) for f in _frontend_scripts(held[i], set(fskel))}
         for prefix, ids in sorted(groups.items(), key=lambda kv: -len(kv[1])):
             # the member who writes the page that calls these endpoints writes them too, when they can
             same_page = next((i for stem, i in script_owner.items()
@@ -170,10 +202,10 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     tasks = []
     for i in range(n):
         area = _area_for(members[i], held[i], members, preferred)
-        scripts_here = [f for f in held[i] if f.startswith("frontend/") and _ext(f) == ".js"]
+        scripts_here = _frontend_scripts(held[i], set(fskel))
         consumes: list[str] = []
         for f in scripts_here:
-            stem = f.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            stem = _page_stem(f)
             wanted = [e["id"] for e in blueprint["endpoints"]
                       if (e["id"].split(".", 1)[0].startswith(stem) or stem.startswith(e["id"].split(".", 1)[0]))
                       and e["id"] not in produces[i]]
@@ -222,6 +254,15 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
         lines.append(f"   A'zo xulosasi: <student_input>{m['summary']}</student_input>")
         blocks.append("\n".join(lines))
     kind = f"{stack['label']} (frontendsiz Telegram bot)" if bot else f"{stack['frontend']} (frontend) va {stack['backend']} (backend)"
+    if is_react_blueprint(blueprint):
+        tech_rule = (
+            "- Frontend — React + TypeScript (Vite, react-router, oddiy CSS). Har sahifa `frontend/src/pages/*.tsx` dagi "
+            "funksional komponent; props, state va API javoblari `frontend/src/types.ts` dagi interfeyslar bilan tiplanadi, "
+            "`any` ishlatilmaydi; so'rovlar faqat `frontend/src/api.ts` orqali. Redux, Next.js va boshqa yangi kutubxona "
+            "QO'SHMA; Tailwind ixtiyoriy (faqat uni o'rgangan a'zo uchun).")
+    else:
+        tech_rule = ("- Faqat a'zoning xulosasida uchraydigan texnologiyalardan foydalan; yangi framework yoki kutubxona "
+                     "(Redux, TypeScript, Tailwind, Bootstrap va h.k.) QO'SHMA.")
     return f"""Sen tajribali dasturlash o'qituvchisisiz. {len(members)} nafar o'quvchidan iborat jamoa "{theme_label}" mavzusida, {kind} texnologiyalarida kichik, real loyiha quradi.
 
 {_INJECTION_GUARD}
@@ -235,7 +276,7 @@ TALABLAR:
 - `tasks` ro'yxatida har bir indeks uchun aynan bitta yozuv bo'lsin; `index` — yuqoridagi indeks. Fayl, endpoint, soha, daraja haqida hech narsa o'zgartirma va yangisini o'ylab topma.
 - `description` — o'quvchi hech kimdan so'ramasdan ishni boshlay oladigan darajada aniq (kamida {MIN_DESCRIPTION_LEN} belgi, amalda 2-4 jumla): aynan shu qismdagi fayllar va endpoint/oqimlar nima qilishi kerakligini yoz.
 - Qism darajasiga mos bo'lsin: Beginner uchun sodda, aniq qadamli ish; Advanced uchun murakkab mantiq (validatsiya, xatolarni boshqarish, holat).
-- Faqat a'zoning xulosasida uchraydigan texnologiyalardan foydalan; yangi framework yoki kutubxona (Redux, TypeScript, Tailwind, Bootstrap va h.k.) QO'SHMA.
+{tech_rule}
 - `acceptance_criteria` kamida {MIN_ACCEPTANCE_CRITERIA} ta ANIQ, tekshirib bo'ladigan band (masalan "Noto'g'ri parolda forma ustida xato xabari chiqadi" — "Yaxshi ishlaydi" emas).
 - `title_ru`, `description_ru`, `acceptance_criteria_ru` — o'zbekcha matnning tabiiy, TO'LIQ ruscha varianti (har band uchun bitta rus bandi, bir xil tartibda). Bo'sh yoki o'zbekcha qoldirish TAQIQLANADI.
 - `project_title` va `project_description` — loyihaning qisqa nomi va tavsifi (uzbekcha).

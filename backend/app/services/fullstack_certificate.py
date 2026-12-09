@@ -161,16 +161,41 @@ async def _check_integrator(db, student_id):
     return RequirementResult(bool(rows), f"{min(len(rows), 1)}/1", evidence)
 
 
+_FAMILY_LABELS = {"flask": "Flask", "express": "Node/Express", "django": "Django", "fastapi": "FastAPI"}
+
+
 async def _check_stacks(db, student_id):
-    stacks, evidence = [], []
+    """Distinct BACKEND families: "fastapi" and "react_fastapi" are one backend (FastAPI)."""
+    from app.services.team_project_blueprints import backend_family
+    families, evidence = [], []
     for t, team, p in await _qualifying(db, student_id, "backend"):
         key = team.tech_stack
-        if not key or key == "aiogram" or key in stacks:
+        if not key or key == "aiogram":
             continue
-        stacks.append(key)
+        family = backend_family(key) if key in TECH_STACKS_BY_KEY else key
+        if family in families:
+            continue
+        families.append(family)
         evidence.append(_evidence(t, team, p))
-    labels = [TECH_STACKS_BY_KEY.get(k, {}).get("backend", k) for k in stacks]
-    return RequirementResult(len(stacks) >= MIN_STACKS, ", ".join(labels) or "0", evidence)
+    labels = [_FAMILY_LABELS.get(f, f) for f in families]
+    return RequirementResult(len(families) >= MIN_STACKS, ", ".join(labels) or "0", evidence)
+
+
+MIN_REACT_TS_PROJECTS = 2
+
+
+async def _check_react_ts(db, student_id):
+    """MIN_REACT_TS_PROJECTS qualifying tasks, each in a different team project, whose review confirmed
+    both React and TypeScript."""
+    seen, evidence = set(), []
+    for t, team, p in await _qualifying(db, student_id):
+        if team.id in seen or not {"react", "typescript"} <= confirmed_skills(t.skills_json):
+            continue
+        seen.add(team.id)
+        evidence.append(_evidence(t, team, p))
+    n = len(evidence)
+    return RequirementResult(n >= MIN_REACT_TS_PROJECTS, f"{min(n, MIN_REACT_TS_PROJECTS)}/{MIN_REACT_TS_PROJECTS}",
+                             evidence[:MIN_REACT_TS_PROJECTS])
 
 
 async def _check_peers(db, student_id):
@@ -299,7 +324,6 @@ async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
 
 
 _LOCKED = [
-    ("react_ts", "React + TypeScript", "React + TypeScript"),
     ("ai", "AI integratsiya", "Интеграция AI"),
     ("userbot", "Telegram userbot", "Telegram userbot"),
 ]
@@ -322,6 +346,7 @@ REQUIREMENTS: list[Requirement] = [
                 "Git workflow: 2 PR с approve от участника команды", False, _check_git_workflow),
     Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
                 False, _skill_check("openapi")),
+    Requirement("react_ts", "React + TypeScript: 2 ta loyiha", "React + TypeScript: 2 проекта", False, _check_react_ts),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
 
