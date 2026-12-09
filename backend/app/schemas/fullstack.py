@@ -41,6 +41,8 @@ class FullStackMe(BaseModel):
     last_failed: Optional[DefenseOut] = None
     retry_after: Optional[datetime] = None
     certificate: Optional[CertificateBrief] = None
+    github_username: Optional[str] = None
+    git_checked_at: Optional[datetime] = None
 
 
 class DecideChecks(BaseModel):
@@ -95,3 +97,24 @@ class TeacherCertificateOut(BaseModel):
     revoked: bool
     revoked_at: Optional[datetime] = None
     revoked_reason: Optional[str] = None
+
+
+class GitCheckPR(BaseModel):
+    number: int
+    title: str = ""
+    url: str
+    merged_at: Optional[str] = None
+    approved_by: Optional[str] = None
+
+
+class GitCheckTeam(BaseModel):
+    team_id: int
+    project_title: Optional[str] = None
+    repo: Optional[str] = None
+    error: Optional[str] = None
+    prs: list[GitCheckPR] = []
+
+
+class GitCheckOut(BaseModel):
+    checked_at: datetime
+    teams: list[GitCheckTeam]

@@ -213,11 +213,95 @@ def _skill_check(*needed: str):
     return check
 
 
+async def qualifying_teams(db: AsyncSession, student_id: int):
+    """[(team, final_project)] the student was a member of, final accepted, with a GitHub repo."""
+    from app.models.team_project import TeamProjectMember
+    rows = (await db.execute(
+        select(TeamProjectTeam, Project)
+        .join(Project, TeamProjectTeam.final_project_id == Project.id)
+        .join(TeamProjectMember, TeamProjectMember.team_id == TeamProjectTeam.id)
+        .where(
+            TeamProjectMember.student_id == student_id,
+            TeamProjectTeam.status == TeamStatus.reviewed,
+            Project.status == "Approved",
+            Project.github_url.isnot(None),
+        )
+        .order_by(TeamProjectTeam.id)
+    )).all()
+    return [(team, p) for team, p in rows]
+
+
+def _load_json(raw) -> dict:
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def _check_git_workflow(db, student_id):
+    """MIN_REVIEWED_PRS merged PRs by the student's GitHub login, each APPROVED by a teammate, over
+    all finished teams — read from the cached GitHub checks (POST /fullstack/git-check)."""
+    from app.models.fullstack import FullStackGitCheck
+    from app.models.user import Student
+    from app.services.github_workflow_check import MIN_REVIEWED_PRS
+    login = (await db.execute(select(Student.github_username).where(Student.id == student_id))).scalar_one_or_none()
+    if not login:
+        return RequirementResult(False, f"0/{MIN_REVIEWED_PRS}", [])
+    teams = {team.id: team for team, _ in await qualifying_teams(db, student_id)}
+    checks = (await db.execute(
+        select(FullStackGitCheck).where(FullStackGitCheck.student_id == student_id).order_by(FullStackGitCheck.team_id)
+    )).scalars().all()
+    evidence = []
+    for chk in checks:
+        team = teams.get(chk.team_id)
+        data = _load_json(chk.result_json)
+        if team is None or data.get("login") != login:
+            continue
+        for pr in data.get("prs") or []:
+            if isinstance(pr, dict):
+                evidence.append({
+                    "project_title": team.project_title, "task_title": pr.get("title"), "stack": team.tech_stack,
+                    "ai_score": None, "grade": None, "github_url": pr.get("url"), "date": pr.get("merged_at"),
+                })
+    n = min(len(evidence), MIN_REVIEWED_PRS)
+    return RequirementResult(len(evidence) >= MIN_REVIEWED_PRS, f"{n}/{MIN_REVIEWED_PRS}", evidence)
+
+
+async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
+    """Ask GitHub again for every finished team of the student and cache the results."""
+    from app.models.fullstack import FullStackGitCheck
+    from app.models.team_project import TeamProjectMember
+    from app.models.user import Student
+    from app.services import github_workflow_check as gwc
+    from app.utils.datetime_utils import utcnow
+    out = []
+    for team, project in await qualifying_teams(db, student.id):
+        reviewers = [r for r in (await db.execute(
+            select(Student.github_username)
+            .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
+            .where(TeamProjectMember.team_id == team.id, Student.id != student.id, Student.github_username.isnot(None))
+            .order_by(Student.id)
+        )).scalars()]
+        result = await gwc.check_repo_prs(project.github_url, student.github_username, reviewers)
+        data = {"login": student.github_username, "repo": project.github_url,
+                "error": result.get("error"), "prs": result.get("prs") or []}
+        row = (await db.execute(select(FullStackGitCheck).where(
+            FullStackGitCheck.student_id == student.id, FullStackGitCheck.team_id == team.id))).scalar_one_or_none()
+        if row is None:
+            row = FullStackGitCheck(student_id=student.id, team_id=team.id, result_json="{}")
+            db.add(row)
+        row.result_json = json.dumps(data, ensure_ascii=False)
+        row.checked_at = utcnow()
+        out.append({"team_id": team.id, "project_title": team.project_title, **data})
+    await db.commit()
+    return out
+
+
 _LOCKED = [
     ("react_ts", "React + TypeScript", "React + TypeScript"),
     ("ai", "AI integratsiya", "Интеграция AI"),
     ("userbot", "Telegram userbot", "Telegram userbot"),
-    ("git_workflow", "Git workflow (PR / code review)", "Git workflow (PR / code review)"),
 ]
 
 REQUIREMENTS: list[Requirement] = [
@@ -234,6 +318,8 @@ REQUIREMENTS: list[Requirement] = [
                 False, _skill_check("migrations")),
     Requirement("docker_ci", "Docker + CI (GitHub Actions yashil)", "Docker + CI (GitHub Actions зелёный)",
                 False, _skill_check("docker", "ci")),
+    Requirement("git_workflow", "Git workflow: 2 ta PR, jamoadosh approve qilgan",
+                "Git workflow: 2 PR с approve от участника команды", False, _check_git_workflow),
     Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
                 False, _skill_check("openapi")),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]

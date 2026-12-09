@@ -130,6 +130,10 @@ class Student(Base):
     # gennis_id, never a shared "external_id". See auth_service.login's
     # `source` branch.
     turon_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True, unique=True)
+    # GitHub login (lowercase), set by the student on their profile; the Full Stack "Git workflow"
+    # requirement reads merged/approved PRs by it. Unique: one login, one student (prod: the
+    # ux_students_github_username index in database.py::_reconcile_indexes).
+    github_username: Mapped[Optional[str]] = mapped_column(String(39), nullable=True, unique=True)
 
     @property
     def identity_managed(self) -> bool:

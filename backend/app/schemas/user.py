@@ -2,7 +2,12 @@ from pydantic import BaseModel, EmailStr, ConfigDict, field_validator, Field, mo
 from typing import Optional, List, Any
 from datetime import date, datetime
 from enum import Enum
+import re
+
 from app.models.user import UserRole
+
+# GitHub's own rule: 1-39 letters, digits or single hyphens, not starting or ending with one.
+GITHUB_LOGIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$")
 
 
 def _early_learning_eligible(birth_date: Optional[date]) -> bool:
@@ -78,7 +83,18 @@ class UserUpdate(BaseModel):
     bio: Optional[str] = None
     avatar_url: Optional[str] = None
     phone: Optional[str] = None
+    # "" clears it; otherwise stored lowercase (GitHub logins are case-insensitive).
+    github_username: Optional[str] = None
 
+    @field_validator("github_username")
+    @classmethod
+    def clean_github_username(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        v = v.strip().lstrip("@").lower()
+        if v and not GITHUB_LOGIN_RE.match(v):
+            raise ValueError("GitHub login noto'g'ri: faqat harf, raqam va '-' (39 belgigacha)")
+        return v
 
     @field_validator("username", "full_name", "bio", "phone")
     @classmethod
@@ -161,6 +177,7 @@ class UserRead(BaseModel):
     total_points: int = Field(default=0)
     is_active: bool = Field(default=True)
     phone: Optional[str] = Field(default=None)
+    github_username: Optional[str] = Field(default=None)
     balance: int = Field(default=0)
     surname: Optional[str] = Field(default=None)
     created_at: datetime

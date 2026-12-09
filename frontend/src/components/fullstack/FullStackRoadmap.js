@@ -51,6 +51,60 @@ const RequirementRow = ({ r, ru }) => {
     );
 };
 
+const serverMessage = (e) => {
+    const body = e?.response?.data;
+    const msg = body?.error?.message ?? body?.detail;
+    return typeof msg === 'string' ? msg : '';
+};
+
+// "Git workflow": merged PRs approved by a teammate, read from GitHub on demand (10-minute limit).
+const GitCheckPanel = ({ data, ru, request, onChecked }) => {
+    const [busy, setBusy] = useState(false);
+    const [teams, setTeams] = useState(null);
+    const [error, setError] = useState('');
+
+    if (!data.github_username) {
+        return (
+            <div className="fsr-git">
+                {ru ? 'Для требования «Git workflow» укажите ' : '"Git workflow" talabi uchun '}
+                <a href="/student/profile">{ru ? 'GitHub логин в профиле' : 'profilda GitHub loginingizni kiriting'}</a>.
+            </div>
+        );
+    }
+
+    const run = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            const res = await request(`${API_URL}v1/fullstack/git-check`, 'POST', JSON.stringify({}), headers());
+            setTeams(res?.teams || []);
+            await onChecked();
+        } catch (e) {
+            setError(serverMessage(e) || (ru ? 'Не удалось проверить GitHub.' : "GitHub'ni tekshirib bo'lmadi."));
+        }
+        setBusy(false);
+    };
+
+    return (
+        <div className="fsr-git">
+            <button type="button" className="fsr-btn fsr-btn-secondary" onClick={run} disabled={busy}>
+                {ru ? 'Проверить GitHub' : "GitHub'ni tekshirish"}
+            </button>
+            <span className="fsr-muted">
+                {' '}@{data.github_username}
+                {data.git_checked_at && <> · {ru ? 'проверено ' : 'tekshirilgan: '}{fmtDate(data.git_checked_at, ru)}</>}
+            </span>
+            {teams && teams.length === 0 && (
+                <p className="fsr-muted">{ru ? 'Нет завершённых командных проектов.' : "Yakunlangan jamoaviy loyiha yo'q."}</p>
+            )}
+            {teams && teams.filter(t => t.error).map(t => (
+                <p key={t.team_id} className="fsr-muted">{t.project_title || t.repo}: {t.error}</p>
+            ))}
+            {error && <p className="fsr-error" role="alert">{error}</p>}
+        </div>
+    );
+};
+
 const FullStackRoadmap = () => {
     const { request } = useHttp();
     const { lang } = useTranslation();
@@ -102,6 +156,7 @@ const FullStackRoadmap = () => {
     const notDone = active.length - done;
     const lockedCount = reqs.length - active.length;
     const cert = data.certificate;
+    const gitReq = reqs.find(r => r.key === 'git_workflow');
     const failed = data.open_defense ? null : data.last_failed;
 
     return (
@@ -123,6 +178,10 @@ const FullStackRoadmap = () => {
             <ul className="fsr-list">
                 {reqs.map(r => <RequirementRow key={r.key} r={r} ru={ru} />)}
             </ul>
+
+            {!cert && gitReq && !gitReq.locked && !gitReq.done && (
+                <GitCheckPanel data={data} ru={ru} request={request} onChecked={() => load().catch(() => {})} />
+            )}
 
             {failed && (
                 <div className="fsr-failed">

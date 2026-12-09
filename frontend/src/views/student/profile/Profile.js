@@ -178,7 +178,7 @@ function Profile({ user: initialUser }) {
     const toastTimer = useRef(null);
 
     // Personal info form
-    const [info, setInfo] = useState({ full_name: '', phone: '' });
+    const [info, setInfo] = useState({ full_name: '', phone: '', github_username: '' });
     const [savingInfo, setSavingInfo] = useState(false);
     const [infoErr, setInfoErr] = useState('');
 
@@ -194,7 +194,7 @@ function Profile({ user: initialUser }) {
         request(`${API_URL}v1/student/me`, 'GET', null, headers())
             .then(data => {
                 setProfile(data);
-                setInfo({ full_name: data.full_name || '', phone: data.phone || '' });
+                setInfo({ full_name: data.full_name || '', phone: data.phone || '', github_username: data.github_username || '' });
                 return data;
             });
 
@@ -203,18 +203,22 @@ function Profile({ user: initialUser }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    const githubChanged = !!profile && info.github_username.trim().toLowerCase() !== (profile.github_username || '');
     const dirtyInfo = profile && (
         (!profile.identity_managed && info.full_name !== (profile.full_name || '')) ||
-        info.phone !== (profile.phone || '')
+        info.phone !== (profile.phone || '') ||
+        githubChanged
     );
 
     const saveInfo = () => {
         setSavingInfo(true);
         setInfoErr('');
-        request(`${API_URL}v1/student/me`, 'PUT',
-            JSON.stringify(managed ? { phone: info.phone } : { full_name: info.full_name, phone: info.phone }), headers())
+        const body = managed ? { phone: info.phone } : { full_name: info.full_name, phone: info.phone };
+        if (githubChanged) body.github_username = info.github_username.trim();
+        request(`${API_URL}v1/student/me`, 'PUT', JSON.stringify(body), headers())
             .then(updated => {
                 setProfile(p => ({ ...p, ...updated }));
+                if (updated && 'github_username' in updated) setInfo(f => ({ ...f, github_username: updated.github_username || '' }));
                 flash(ru ? 'Данные сохранены ✓' : "Ma'lumotlar saqlandi ✓");
             })
             .catch(e => setInfoErr(apiErrorMessage(e) || (ru ? 'Не удалось сохранить' : "Saqlab bo'lmadi")))
@@ -357,6 +361,15 @@ function Profile({ user: initialUser }) {
                                 <span>{ru ? 'Номер телефона' : 'Telefon raqami'}</span>
                                 <input value={info.phone} placeholder="+998 ..."
                                     onChange={e => setInfo(f => ({ ...f, phone: e.target.value }))} />
+                            </label>
+                            <label className="pf-input-group">
+                                <span>{ru ? 'GitHub логин' : 'GitHub login'}</span>
+                                <input value={info.github_username} placeholder="octocat" aria-label="GitHub login"
+                                    onChange={e => setInfo(f => ({ ...f, github_username: e.target.value }))} />
+                                <small className="pf-hint" style={{ fontSize: 12, opacity: .7 }}>
+                                    {ru ? 'Нужен для требования Full Stack «Git workflow» (PR и code review).'
+                                        : "Full Stack \"Git workflow\" talabi uchun kerak (PR va code review)."}
+                                </small>
                             </label>
                             <label className="pf-input-group">
                                 <span>{ru ? 'Логин (username)' : 'Username (login)'}</span>
