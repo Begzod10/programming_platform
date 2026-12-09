@@ -34,7 +34,7 @@ from app.schemas.team_project import (
 from app.services.team_project_archive import is_past
 from app.services.team_project_service import create_team_project
 from app.services.team_project_planner import generate_plan_for_team, validate_plan, MAX_GENERATION_ATTEMPTS
-from app.services.team_project_task_review import review_task_submission
+from app.services.team_project_task_review import review_is_running, review_state, review_task_submission
 from app.services.team_project_constants import THEMES_BY_KEY, TECH_STACKS_BY_KEY
 from app.services.project_service import ProjectService
 from app.services.file_format_check import zip_format_warnings
@@ -102,6 +102,7 @@ def _task_read(task: TeamProjectTask) -> TaskRead:
         ai_feedback=json.loads(task.ai_feedback_json) if task.ai_feedback_json else None,
         lead_comment=task.lead_comment,
         deadline_at=task.deadline_at,
+        review_state=review_state(task),
     )
 
 
@@ -796,6 +797,13 @@ async def upload_task_zip(
     _guard_team_not_finalized(team)
     if task.status == TaskStatus.approved:
         raise HTTPException(status_code=400, detail="Bu vazifa allaqachon tasdiqlangan")
+    if review_is_running(task):
+        # A second submit mid-review would race the running review (and
+        # spend another AI call); wait for its result instead.
+        raise HTTPException(
+            status_code=409,
+            detail="Oldingi topshiriq hali tekshirilmoqda — natijani kuting",
+        )
     # The deadline is soft: a student must never be locked out of the only place their
     # team's work is submitted. A late submission is accepted (submitted_at > deadline_at
     # shows it) — the teacher can still extend the deadline for everyone.
@@ -869,6 +877,13 @@ async def submit_task(
     _guard_team_not_finalized(team)
     if task.status == TaskStatus.approved:
         raise HTTPException(status_code=400, detail="Bu vazifa allaqachon tasdiqlangan")
+    if review_is_running(task):
+        # A second submit mid-review would race the running review (and
+        # spend another AI call); wait for its result instead.
+        raise HTTPException(
+            status_code=409,
+            detail="Oldingi topshiriq hali tekshirilmoqda — natijani kuting",
+        )
     # The deadline is soft: a student must never be locked out of the only place their
     # team's work is submitted. A late submission is accepted (submitted_at > deadline_at
     # shows it) — the teacher can still extend the deadline for everyone.
@@ -894,6 +909,9 @@ async def submit_task(
     task.ai_score = None
     task.ai_feedback_json = None
     task.lead_comment = None
+    task.review_attempts = 0
+    task.review_last_attempt_at = None
+    task.review_failed_at = None
     db.add(TeamProjectEvent(
         team_project_id=team.team_project_id, team_id=team_id,
         actor_student_id=student.id, event_type="task_submitted",
@@ -902,19 +920,85 @@ async def submit_task(
             "kind": "url" if body.submission_url else "zip",
         }),
     ))
+    # Mark the first attempt as started now, so a quick second submit is
+    # refused even before the background review gets going.
+    task.review_last_attempt_at = utcnow()
     await db.commit()
 
-    await review_task_submission(db, task_id)
+    # The AI review takes up to ~80 s: run it in the background and answer
+    # right away with review_state="checking"; the result reaches the page
+    # over the team websocket (broadcast after the review).
+    spawn_background_task(_review_in_background(task_id, team_id, review_task_submission))
     # Same MissingGreenlet crash as reassign_task below, on the same
     # uncached task.assigned_student access inside _task_read — this is
     # the student-facing submit flow, so it's hit far more often.
     await db.refresh(task, attribute_names=["assigned_student"])
 
-    team_project_id = (await db.execute(
-        select(TeamProjectTeam.team_project_id).where(TeamProjectTeam.id == team_id)
-    )).scalar_one()
     await broadcast_team(db, team_id)
-    await broadcast_project(db, team_project_id)
+    await broadcast_project(db, team.team_project_id)
+    return _task_read(task)
+
+
+async def _review_in_background(task_id: int, team_id: int, review_fn) -> None:
+    """Runs one AI review on its own DB session (the request's session is
+    closed by then) and pushes the result to the team's live pages.
+    `review_fn` is passed in (not looked up here) so the function the
+    request saw is the one that runs."""
+    from app.db.database import AsyncSessionLocal
+    try:
+        async with AsyncSessionLocal() as db:
+            try:
+                await review_fn(db, task_id)
+            except Exception as e:
+                logger.warning("[task-review] background review of task=%d failed: %s", task_id, e)
+            team_project_id = (await db.execute(
+                select(TeamProjectTeam.team_project_id).where(TeamProjectTeam.id == team_id)
+            )).scalar_one_or_none()
+            if team_project_id is None:
+                return
+            await broadcast_team(db, team_id)
+            await broadcast_project(db, team_project_id)
+    except Exception as e:
+        logger.warning("[task-review] background broadcast for task=%d failed: %s", task_id, e)
+
+
+_RETRY_REVIEW_COOLDOWN_MIN = 5
+
+
+# ── Student: retry a failed AI review ──────────────────────────────────────
+@router.post("/teams/{team_id}/tasks/{task_id}/retry-review", response_model=TaskRead)
+async def retry_task_review(
+        team_id: int, task_id: int,
+        db: AsyncSession = Depends(get_db),
+        student: Student = Depends(get_current_student),
+):
+    task = (await db.execute(
+        select(TeamProjectTask).where(
+            TeamProjectTask.id == task_id, TeamProjectTask.team_id == team_id,
+        ).with_for_update()
+    )).scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Vazifa topilmadi")
+    if task.assigned_student_id != student.id:
+        raise HTTPException(status_code=403, detail="Bu vazifa sizga tegishli emas")
+    if review_state(task) != "failed":
+        raise HTTPException(status_code=409, detail="Bu vazifa hozir qayta tekshiruvni kutmayapti")
+    last = task.review_last_attempt_at
+    if last is not None:
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        if last > utcnow() - timedelta(minutes=_RETRY_REVIEW_COOLDOWN_MIN):
+            raise HTTPException(
+                status_code=429,
+                detail=f"Qayta urinish uchun {_RETRY_REVIEW_COOLDOWN_MIN} daqiqa kuting",
+            )
+    task.review_failed_at = None
+    task.review_last_attempt_at = utcnow()
+    await db.commit()
+
+    spawn_background_task(_review_in_background(task_id, team_id, review_task_submission))
+    await db.refresh(task, attribute_names=["assigned_student"])
+    await broadcast_team(db, team_id)
     return _task_read(task)
 
 

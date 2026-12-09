@@ -208,18 +208,41 @@ async def job_retry_stuck_team_task_reviews():
     harmless; it just fails the same way again.
     """
     from app.models.team_project import TeamProjectTask, TaskStatus
-    from app.services.team_project_task_review import review_task_submission
+    from app.services import team_project_task_review as review_module
+    from app.utils.datetime_utils import utcnow
 
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=20)
+    # Bounded since 2026-12-09: it used to resend every stuck task to the AI
+    # every 15 minutes forever. Now each submission gets at most
+    # MAX_REVIEW_ATTEMPTS automatic attempts, at least REVIEW_STALE_AFTER_MIN
+    # apart; after that the review is marked failed (the student sees it and
+    # can retry by hand) and the teacher is told once.
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=review_module.REVIEW_STALE_AFTER_MIN)
     async with AsyncSessionLocal() as db:
         result = await db.execute(
             select(TeamProjectTask).where(
                 TeamProjectTask.status == TaskStatus.submitted,
                 TeamProjectTask.reviewed_at.is_(None),
                 TeamProjectTask.submitted_at < cutoff,
+                or_(
+                    TeamProjectTask.review_last_attempt_at.is_(None),
+                    TeamProjectTask.review_last_attempt_at < cutoff,
+                ),
             )
         )
-        stuck = result.scalars().all()
+        candidates = result.scalars().all()
+        stuck = []
+        for task in candidates:
+            if (task.review_attempts or 0) < review_module.MAX_REVIEW_ATTEMPTS:
+                stuck.append(task)
+            elif task.review_failed_at is None:
+                # The last attempt started but never finished (restart /
+                # cancelled call): stop showing "checking" and tell the teacher.
+                task.review_failed_at = utcnow()
+                await db.commit()
+                try:
+                    await review_module.notify_teacher_review_failed(db, task)
+                except Exception as e:
+                    logger.warning("[sweep-stuck-task-review] task=%d notify failed: %s", task.id, e)
         if not stuck:
             return
 
@@ -229,7 +252,7 @@ async def job_retry_stuck_team_task_reviews():
         )
         for task in stuck:
             try:
-                await review_task_submission(db, task.id)
+                await review_module.review_task_submission(db, task.id)
             except Exception as e:
                 # One task's retry must never take the rest of the sweep
                 # down with it — same isolation guarantee as the project

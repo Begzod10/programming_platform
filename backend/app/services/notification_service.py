@@ -163,6 +163,18 @@ async def notify_fullstack_defense_requested(db: AsyncSession, teacher_id: int, 
     )
 
 
+async def notify_team_task_review_failed(
+    db: AsyncSession, teacher_id: int, task_title: str, team_project_id: int,
+) -> Optional[Notification]:
+    """The AI could not review a team-project task after every automatic
+    attempt — the teacher should review it by hand."""
+    return await _emit(
+        db, teacher_id, type="team_task_review_failed", tone="wait", title=(task_title or "Vazifa"),
+        body="AI vazifani tekshira olmadi — qo'lda tekshiring",
+        link=f"/teacher/team-projects/{team_project_id}",
+    )
+
+
 async def notify_fullstack_decided(db: AsyncSession, student_id: int, passed: bool) -> Optional[Notification]:
     return await _emit(
         db, student_id, type="fullstack_result", tone=("cert" if passed else "bad"),

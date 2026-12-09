@@ -293,6 +293,15 @@ class TeamProjectTask(Base):
     submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # AI review bookkeeping for the CURRENT submission (reset on resubmit):
+    # how many AI attempts were made, when the last one started, and when the
+    # last one failed (NULL while a review is running or after a success).
+    # Lets the stuck-review sweep stop after MAX_REVIEW_ATTEMPTS and lets the
+    # student see "AI could not check" instead of an endless "checking".
+    review_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    review_last_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_failed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     ai_score: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # {"criteria_results": [...], "contract_violations": [...], "feedback": "...", "feedback_ru": "..."}
     ai_feedback_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

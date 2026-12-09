@@ -100,6 +100,9 @@ class TaskRead(BaseModel):
     ai_feedback: Optional[dict] = None
     lead_comment: Optional[str] = None
     deadline_at: Optional[datetime] = None
+    # "checking" while the AI review runs, "failed" when it could not finish
+    # (the student gets a retry button), None otherwise.
+    review_state: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
 

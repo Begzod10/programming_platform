@@ -16,9 +16,18 @@ const ago = (iso) => {
 };
 
 /* Full Stack defense requests arrive with the bare student name as the title; label them explicitly. */
-export const teacherText = (n, ru) => n.type === 'fullstack_defense'
-    ? { title: ru ? `Запрос на защиту Full Stack: ${n.title}` : `Full Stack himoyasiga so'rov: ${n.title}`, body: null }
-    : { title: n.title, body: n.body };
+export const teacherText = (n, ru) => {
+    if (n.type === 'fullstack_defense') {
+        return { title: ru ? `Запрос на защиту Full Stack: ${n.title}` : `Full Stack himoyasiga so'rov: ${n.title}`, body: null };
+    }
+    if (n.type === 'team_task_review_failed') {
+        return {
+            title: ru ? `ИИ не смог проверить задание: ${n.title}` : `AI vazifani tekshira olmadi: ${n.title}`,
+            body: ru ? 'Проверьте вручную' : "Qo'lda tekshiring",
+        };
+    }
+    return { title: n.title, body: n.body };
+};
 
 /** The teacher's notifications (e.g. "a student's code check needs you"): live over the shared socket. */
 export default function TeacherNotifications() {

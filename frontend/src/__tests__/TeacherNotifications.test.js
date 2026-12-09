@@ -67,3 +67,13 @@ test('a Full Stack defense request is labelled in uz and ru', async () => {
   expect(await screen.findByText('Запрос на защиту Full Stack: Ali Valiyev')).toBeInTheDocument();
   localStorage.removeItem('lang');
 });
+
+test('a failed AI review of a team task is labelled in uz and ru', async () => {
+  const n = { ...NOTE, id: 10, type: 'team_task_review_failed', title: 'Login API', body: "AI vazifani tekshira olmadi — qo'lda tekshiring" };
+  mockRequest.mockImplementation((url, method) => Promise.resolve(method === 'POST' ? { unread_count: 0 } : { items: [n], unread_count: 1 }));
+  localStorage.setItem('lang', 'ru');
+  render(<TeacherNotifications />);
+  expect(await screen.findByText('ИИ не смог проверить задание: Login API')).toBeInTheDocument();
+  expect(screen.getByText('Проверьте вручную')).toBeInTheDocument();
+  localStorage.removeItem('lang');
+});
