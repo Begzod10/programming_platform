@@ -181,6 +181,35 @@ def _blank_attached_text(description: Optional[str]) -> tuple[str, str]:
     return m.group("pre").lower(), m.group("suf").lower()
 
 
+_CODE_KEY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
+def is_blankless_single_key(description: Optional[str], correct_answers: Optional[str]) -> bool:
+    """A fill_in_blank authored as a "why / what is missing" question: no ___
+    blank in the description and one identifier-like expected answer
+    ("content", "for", "preserve-3d")."""
+    key = (correct_answers or "").strip().lower()
+    return "___" not in (description or "") and "," not in key and bool(_CODE_KEY_RE.match(key))
+
+
+def _blankless_key_matches(key: str, student_answer: str) -> bool:
+    """Whether a blank-less, single-key fill_in_blank answer names the key as
+    code. Students answer these with the code itself (`content: "";`,
+    `<label for="username">`, `transform-style: preserve-3d;`), so the answer
+    is not comma-split. After stripping backticks and quotes it is accepted
+    when it equals the key, or the key appears as a CSS property (`key:`), an
+    HTML attribute (`key=`), or — for a hyphenated key — a whole value token.
+    A prose mention alone ("position kerak") is not accepted."""
+    key = key.strip().lower()
+    answer = re.sub(r"[`'\"]", "", student_answer).strip().lower()
+    if answer.rstrip(";.:") == key:
+        return True
+    k = re.escape(key)
+    if re.search(rf"(?<![\w-]){k}\s*[:=]", answer):
+        return True
+    return "-" in key and re.search(rf"(?<![\w-]){k}(?![\w-])", answer) is not None
+
+
 def check_answer_locally(exercise: Exercise, student_answer: str, lang: str = "uz") -> dict:
     exercise_type = exercise.exercise_type
 
@@ -241,6 +270,8 @@ def check_answer_locally(exercise: Exercise, student_answer: str, lang: str = "u
             ]
 
         is_correct = sorted(correct) == sorted(answers)
+        if not is_correct and is_blankless_single_key(exercise.description, correct_answers_raw):
+            is_correct = _blankless_key_matches(correct_answers_raw, student_answer)
         return {
             "is_correct": is_correct,
             "partial_score": 1.0 if is_correct else 0.0,
