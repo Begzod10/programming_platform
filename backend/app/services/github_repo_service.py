@@ -28,6 +28,7 @@ import re
 import zipfile
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import httpx
 
@@ -49,6 +50,7 @@ _GITHUB_URL_RE = re.compile(
 )
 
 MAX_REPO_BYTES = 25_000     # ~6-7K tokens — keeps prompt under gpt-4o-mini ctx
+MAX_ALL_PATHS = 2000        # every file path is kept for skill detection, up to this many
 MAX_FILES = 12              # hard cap on files included in the snapshot
 MAX_FILE_BYTES = 8_000      # any single file truncated to this many bytes
 REQUEST_TIMEOUT = 20.0      # per-call HTTP timeout
@@ -182,6 +184,24 @@ async def _gh_get(client: httpx.AsyncClient, url: str) -> httpx.Response:
     return await client.get(url, headers=headers)
 
 
+async def _ci_conclusion(client: httpx.AsyncClient, owner: str, repo: str, branch: str,
+                         paths: list[str]) -> Optional[str]:
+    """Conclusion of the latest GitHub Actions run on `branch` ("success", "failure", ...),
+    or None when the repo has no workflow file or GitHub cannot tell us. One API call,
+    made only when a workflow exists (Full Stack "Docker + CI" requirement)."""
+    if not any(p.startswith(".github/workflows/") for p in paths):
+        return None
+    try:
+        resp = await _gh_get(
+            client, f"https://api.github.com/repos/{owner}/{repo}/actions/runs?branch={quote(branch, safe='')}&per_page=1")
+        if resp.status_code != 200:
+            return None
+        runs = (resp.json() or {}).get("workflow_runs") or []
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return None
+    return (runs[0].get("conclusion") or None) if runs and isinstance(runs[0], dict) else None
+
+
 async def github_repo_is_missing(github_url: str) -> bool:
     """True only when GitHub says the repo does not exist or is private (404 for an anonymous reader).
     Everything else (rate limit, GitHub outage, timeout, no network) is "unknown" and returns False, so a
@@ -221,6 +241,8 @@ def _empty(error: str) -> dict:
         "default_branch": "",
         "file_count": 0,
         "files_included": [],
+        "all_paths": [],
+        "ci_conclusion": None,
         "content_text": "",
         "truncated": False,
         "error": error,
@@ -385,6 +407,8 @@ async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> d
             file_count = len(entries)
             if file_count == 0:
                 return _empty("Repo is empty (no files)")
+            all_paths = [e["path"] for e in entries][:MAX_ALL_PATHS]
+            ci_conclusion = await _ci_conclusion(client, owner, repo, default_branch, all_paths)
 
             # Filter, then select (flat priority, or directory-aware for capstones)
             candidates = [e for e in entries if not _should_skip(e["path"])]
@@ -442,6 +466,8 @@ async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> d
                 "default_branch": default_branch,
                 "file_count": file_count,
                 "files_included": included,
+                "all_paths": all_paths,
+                "ci_conclusion": ci_conclusion,
                 "content_text": "\n\n".join(blocks),
                 "truncated": truncated,
                 "error": None,
@@ -631,6 +657,8 @@ def fetch_zip_snapshot(project_files_url: str, *, capstone: bool = False) -> dic
                 "default_branch": "(zip)",
                 "file_count": file_count,
                 "files_included": included,
+                "all_paths": [zi.filename for zi in entries][:MAX_ALL_PATHS],
+                "ci_conclusion": None,   # a ZIP never ran GitHub Actions
                 "content_text": "\n\n".join(blocks),
                 "truncated": truncated,
                 "error": None,

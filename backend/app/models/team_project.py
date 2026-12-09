@@ -306,6 +306,9 @@ class TeamProjectTask(Base):
     # {"criteria_results": [...], "contract_violations": [...], "feedback": "...", "feedback_ru": "..."}
     ai_feedback_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     lead_comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Skills the submission proves (Full Stack certificate), written by the task review:
+    # {"detected": [...], "confirmed": [...], "ci_conclusion": "success"|..., "source": "review"|"backfill"}
+    skills_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     points_awarded: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     deadline_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
