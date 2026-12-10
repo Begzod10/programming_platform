@@ -108,7 +108,7 @@ async def test_integrator_member_not_lead_does_not_count(async_client, db_sessio
 
 async def test_stacks_counts_distinct_backend_stacks_without_aiogram(async_client, db_session):
     s, t = await _setup(async_client, db_session)
-    assert _req(await fc.compute_requirements(db_session, s), "stacks")["progress"] == "0"
+    assert _req(await fc.compute_requirements(db_session, s), "stacks")["progress"] == "0/4"
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="vanilla",
                     tasks=[_task(s, "flask")])
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="aiogram",
@@ -119,8 +119,8 @@ async def test_stacks_counts_distinct_backend_stacks_without_aiogram(async_clien
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="express",
                     tasks=[_task(s, "node")])
     r = _req(await fc.compute_requirements(db_session, s), "stacks")
-    assert r["done"] is True
-    assert "Flask" in r["progress"] and "Node/Express" in r["progress"]
+    assert r["done"] is False and r["progress"] == "2/4"     # every backend family is required now
+    assert [i["label"] for i in r["items"] if i["done"]] == ["Flask", "Node/Express"]
 
 
 async def _rate(db, team, rated, raters, scores):
@@ -175,7 +175,7 @@ async def test_courses_uses_course_completion(async_client, db_session, monkeypa
 async def test_locked_requirements_block_request(async_client, db_session, monkeypatch):
     s, _ = await _setup(async_client, db_session)
     reqs = await fc.compute_requirements(db_session, s)
-    assert len(reqs) == 15
+    assert len(reqs) == 16
     assert not any(r["locked"] for r in reqs)          # phase 2 complete: nothing is locked any more
     # the locking mechanism itself still works
     with_locked = list(fc.REQUIREMENTS) + [fc.Requirement("future", "F", "F", True, None)]
@@ -200,7 +200,6 @@ async def test_locked_requirements_block_request(async_client, db_session, monke
 # ── phase 2: requirements proven by skills found in a submission ─────────────
 
 @pytest.mark.parametrize("key,skills", [
-    ("css_framework", ["css_framework"]),
     ("tests", ["tests"]),
     ("db_design", ["migrations"]),
     ("docker_ci", ["docker", "ci"]),

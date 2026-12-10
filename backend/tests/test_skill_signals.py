@@ -8,12 +8,12 @@ from app.services import skill_signals as ss
 
 
 def test_css_framework_from_files_and_content():
-    assert "css_framework" in ss.detect_skill_signals(["frontend/tailwind.config.js"])
-    assert "css_framework" in ss.detect_skill_signals(["frontend/scss/main.scss"])
+    assert "css_tailwind" in ss.detect_skill_signals(["frontend/tailwind.config.js"])
+    assert "css_sass" in ss.detect_skill_signals(["frontend/scss/main.scss"])
     html = '### index.html\n```\n<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">\n```'
-    assert "css_framework" in ss.detect_skill_signals(["index.html"], html)
-    assert "css_framework" in ss.detect_skill_signals(["a.css"], "### a.css\n```\n@tailwind base;\n```")
-    assert "css_framework" not in ss.detect_skill_signals(["frontend/css/styles.css"], "body { margin: 0 }")
+    assert "css_bootstrap" in ss.detect_skill_signals(["index.html"], html)
+    assert "css_tailwind" in ss.detect_skill_signals(["a.css"], "### a.css\n```\n@tailwind base;\n```")
+    assert not set(ss.CSS_TAGS) & set(ss.detect_skill_signals(["frontend/css/styles.css"], "body { margin: 0 }"))
 
 
 def test_tests_detected_and_helpers_alone_do_not_count():

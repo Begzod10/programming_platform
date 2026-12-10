@@ -34,6 +34,16 @@ const RequirementRow = ({ r, ru }) => {
                     </button>
                 )}
             </div>
+            {!r.locked && (r.items || []).length > 0 && (
+                <div className="fsr-chips">
+                    {r.items.map(it => (
+                        <span key={it.key} className={`fsr-chip${it.done ? ' fsr-chip-done' : ''}`}
+                            title={it.done ? (ru ? 'Есть' : 'Bor') : (ru ? 'Ещё нет' : "Hali yo'q")}>
+                            {it.label}
+                        </span>
+                    ))}
+                </div>
+            )}
             {open && (
                 <ul className="fsr-evidence">
                     {evidence.map((e, i) => (
