@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { API_URL, useHttp, headers } from '../../api/search/base';
 import { useTranslation } from '../../i18n/useTranslation';
 import './FullStackRoadmap.css';
+import { fullStackCertPdfUrl } from './certPdf';
 
 const fmtDate = (v, ru) => {
     if (!v) return '';
@@ -175,6 +176,12 @@ const FullStackRoadmap = () => {
                 <a className={`fsr-cert${cert.revoked ? ' fsr-cert-revoked' : ''}`} href={`/verify/${cert.code}`}>
                     🎓 {ru ? 'Сертификат' : 'Sertifikat'} {cert.code}
                     {cert.revoked ? (ru ? ' (отозван)' : ' (bekor qilingan)') : ''}
+                </a>
+            )}
+            {cert && !cert.revoked && (
+                <a className="fsr-cert fsr-cert-pdf" href={fullStackCertPdfUrl(cert.code, ru)}
+                   target="_blank" rel="noopener noreferrer">
+                    ⬇ {ru ? 'Скачать PDF' : 'PDF yuklab olish'}
                 </a>
             )}
 

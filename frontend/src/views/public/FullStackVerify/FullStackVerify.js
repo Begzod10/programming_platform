@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { API_URL } from '../../../api/search/base';
 import { useTranslation } from '../../../i18n/useTranslation';
+import { fullStackCertPdfUrl } from '../../../components/fullstack/certPdf';
 import './FullStackVerify.css';
 
 function fmtDate(iso, ru) {
@@ -69,6 +70,9 @@ export default function FullStackVerify() {
                     <div>{ru ? 'Преподаватель' : "O'qituvchi"}: {data.teacher_full_name}</div>
                     <div>{ru ? 'Код' : 'Kod'}: <code className="fsv-code">{data.code}</code></div>
                 </div>
+                <a className="fsv-pdf" href={fullStackCertPdfUrl(data.code, ru)} target="_blank" rel="noopener noreferrer">
+                    ⬇ {ru ? 'Скачать PDF' : 'PDF yuklab olish'}
+                </a>
 
                 <h2 className="fsv-h2">{ru ? 'Подтверждения' : 'Isbotlar'}</h2>
                 <div className="fsv-reqs">

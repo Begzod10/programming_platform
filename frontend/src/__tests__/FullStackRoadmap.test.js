@@ -86,6 +86,20 @@ test('shows certificate link', async () => {
   expect(link).toHaveAttribute('href', '/verify/ABCDEFGH23');
 });
 
+test('shows certificate PDF link for an active certificate', async () => {
+  mockRequest.mockResolvedValue(me({ certificate: { code: 'ABCDEFGH23', issued_at: '2026-12-01T10:00:00Z', revoked: false } }));
+  render(<FullStackRoadmap />);
+  const link = await screen.findByRole('link', { name: /PDF/ });
+  expect(link).toHaveAttribute('href', 'http://test/api/v1/fullstack/verify/ABCDEFGH23/pdf');
+});
+
+test('no PDF link for a revoked certificate', async () => {
+  mockRequest.mockResolvedValue(me({ certificate: { code: 'ABCDEFGH23', issued_at: '2026-12-01T10:00:00Z', revoked: true } }));
+  render(<FullStackRoadmap />);
+  await screen.findByRole('link', { name: /ABCDEFGH23/ });
+  expect(screen.queryByRole('link', { name: /PDF/ })).not.toBeInTheDocument();
+});
+
 test('button is disabled during the retry window even when can_request is true', async () => {
   mockRequest.mockResolvedValue(me({
     can_request: true,

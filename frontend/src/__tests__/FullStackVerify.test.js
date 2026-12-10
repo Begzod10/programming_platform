@@ -91,3 +91,31 @@ test('a javascript: github_url is never rendered as a link', async () => {
   expect(await screen.findByText('Cart page')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /Cart page/ })).not.toBeInTheDocument();
 });
+
+test('verify page offers the PDF download', async () => {
+  fetch.mockResolvedValue({ ok: true, status: 200, json: async () => cert() });
+  renderVerify();
+  const link = await screen.findByRole('link', { name: /PDF/ });
+  expect(link).toHaveAttribute('href', 'http://test/api/v1/fullstack/verify/ABCD234567/pdf');
+});
+
+test('verify page PDF link is russian when lang is ru', async () => {
+  localStorage.setItem('lang', 'ru');
+  fetch.mockResolvedValue({ ok: true, status: 200, json: async () => cert() });
+  renderVerify();
+  const link = await screen.findByRole('link', { name: /PDF/ });
+  expect(link).toHaveAttribute('href', 'http://test/api/v1/fullstack/verify/ABCD234567/pdf?lang=ru');
+});
+
+test('public profile offers the certificate PDF', async () => {
+  fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({
+    username: 'ali', full_name: 'Ali Valiyev', avatar_url: null, current_level: 'Advanced',
+    current_streak: 0, longest_streak: 0, total_points: 10, projects_approved: 1,
+    joined_at: '2026-01-01T00:00:00', certificates: [], achievements: [], team_projects: [],
+    fullstack_certificate: { code: 'ABCD234567', issued_at: '2026-12-01T00:00:00' },
+  }) });
+  mockParams = { username: 'ali' };
+  render(<PublicProfile />);
+  const link = await screen.findByRole('link', { name: /PDF/ });
+  expect(link).toHaveAttribute('href', 'http://test/api/v1/fullstack/verify/ABCD234567/pdf?lang=ru');
+});
