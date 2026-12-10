@@ -134,6 +134,39 @@ AREA_COURSES = {
 }
 
 
+# Tool areas: one course each, tracked as a LEVEL (who may be given a CSS framework or a userbot piece) but never a
+# task `skill_area` — a .css file stays html_css work, a userbot file stays Python (aiogram) work.
+TOOL_AREAS = ("tailwind", "bootstrap", "sass", "telethon", "pyrogram")
+AREA_COURSES.update({
+    "tailwind": ("Tailwind CSS Asoslari",),
+    "bootstrap": ("Bootstrap 5 Asoslari",),
+    "sass": ("SASS/SCSS Asoslari",),
+    "telethon": ("Telethon: Telegram Userbot va MTProto",),
+    "pyrogram": ("Pyrogram: Zamonaviy Telegram Client Kutubxonasi",),
+})
+LEVEL_AREAS = SKILL_AREAS + TOOL_AREAS
+
+# Full Stack options a team project hands out in rotation (every one is required for the certificate).
+# `tag` is the skill-signal / history tag, `area` the course a member must have studied.
+CSS_FRAMEWORK_OPTIONS = (
+    {"tag": "css_tailwind", "area": "tailwind", "label": "Tailwind CSS"},
+    {"tag": "css_bootstrap", "area": "bootstrap", "label": "Bootstrap 5"},
+    {"tag": "css_sass", "area": "sass", "label": "SASS/SCSS"},
+)
+AI_PROVIDER_OPTIONS = (
+    {"tag": "ai_openai", "label": "OpenAI", "sdk_py": "openai", "sdk_js": "openai", "host": "api.openai.com"},
+    {"tag": "ai_groq", "label": "Groq", "sdk_py": "groq", "sdk_js": "groq-sdk", "host": "api.groq.com"},
+    {"tag": "ai_gemini", "label": "Gemini", "sdk_py": "google-genai", "sdk_js": "@google/genai",
+     "host": "generativelanguage.googleapis.com"},
+    {"tag": "ai_anthropic", "label": "Anthropic", "sdk_py": "anthropic", "sdk_js": "@anthropic-ai/sdk",
+     "host": "api.anthropic.com"},
+)
+USERBOT_OPTIONS = (
+    {"tag": "userbot_telethon", "area": "telethon", "label": "Telethon"},
+    {"tag": "userbot_pyrogram", "area": "pyrogram", "label": "Pyrogram"},
+)
+
+
 def normalize_title(title: str) -> str:
     return (title or "").replace("\u2019", "'").replace("\u02bb", "'").replace("`", "'").strip().casefold()
 

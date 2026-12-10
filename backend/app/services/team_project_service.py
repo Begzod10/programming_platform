@@ -22,7 +22,7 @@ from app.models.user import Student
 from app.schemas.team_project import SkillProfile
 from app.services import skill_profile_service
 from app.services.team_project_skills import build_skill_levels
-from app.services.team_project_constants import TECH_STACKS, themes_for_kind, LEVEL_RANK as _LEVEL_RANK
+from app.services.team_project_constants import TECH_STACKS, TECH_STACKS_BY_KEY, themes_for_kind, LEVEL_RANK as _LEVEL_RANK
 from app.services.teacher_students import teacher_student_ids_subquery
 
 # _LEVEL_RANK ranks current_level for auto-picking the strongest member as
@@ -136,29 +136,70 @@ def stack_fits(stack: dict, skills: List[dict]) -> bool:
     return have_frontend > 0 and have_frontend * 2 >= len(skills) and have_backend
 
 
+def _family_of(stack: dict) -> Optional[str]:
+    from app.services.team_project_blueprints import backend_family
+    return None if stack.get("kind") == "bot" else backend_family(stack["key"])
+
+
 def pick_stacks_for_teams(
         member_skills: List[List[dict]], drawn: List[dict], rng=random,
+        past: Optional[List[List[set]]] = None,
 ) -> List[dict]:
-    """One stack per team. Keep the random draw (`drawn`) when it fits the team; otherwise
-    take a random fitting stack, avoiding the previous team's stack when another one fits.
-    Raises NoFittingStack when nothing fits (nobody can do even plain JavaScript + a backend)."""
+    """One stack per team. A drawn bot stack that fits is kept. Otherwise the fitting web stack whose backend
+    family the most members have not had yet (`past[i][j]` = member j's history tags, "family:<name>"), then
+    React + TypeScript (the certificate needs it and few teams can do it), then the drawn stack, then one that
+    differs from the previous team's. Raises NoFittingStack when nothing fits."""
     picks: List[dict] = []
     for i, skills in enumerate(member_skills):
         choice = drawn[i]
-        # React + TypeScript first: the Full Stack certificate needs it and few teams can do it.
-        react = [s for s in TECH_STACKS if s.get("frontend_family") == "react_ts" and stack_fits(s, skills)]
-        if react:
-            if choice not in react:
-                varied = [s for s in react if not picks or s["key"] != picks[-1]["key"]]
-                choice = rng.choice(varied or react)
-        elif not stack_fits(choice, skills):
+        history = (past[i] if past and i < len(past) else None) or [set() for _ in skills]
+        if not (choice.get("kind") == "bot" and stack_fits(choice, skills)):
             fitting = [s for s in TECH_STACKS if stack_fits(s, skills)]
+            web = [s for s in fitting if s.get("kind") != "bot"]
             if not fitting:
                 raise NoFittingStack()
-            varied = [s for s in fitting if not picks or s["key"] != picks[-1]["key"]]
-            choice = rng.choice(varied or fitting)
+            pool = web or fitting
+
+            def score(s, choice=choice, history=history):
+                family = _family_of(s)
+                missing = sum(1 for h in history if family and f"family:{family}" not in h)
+                return (missing, s.get("frontend_family") == "react_ts", s["key"] == choice["key"],
+                        not picks or s["key"] != picks[-1]["key"])
+            best = max(score(s) for s in pool)
+            choice = rng.choice([s for s in pool if score(s) == best])
         picks.append(choice)
     return picks
+
+
+async def fullstack_history_by_student(db: AsyncSession, student_ids: List[int],
+                                       exclude_team_id: Optional[int] = None) -> dict[int, set]:
+    """{student_id: Full Stack options already handed to them}: "family:<backend>" for every web team they were on,
+    plus the CSS framework / AI provider / userbot tags stored in those teams' contracts — so the next team gets
+    what they have not had yet."""
+    if not student_ids:
+        return {}
+    query = (
+        select(TeamProjectMember.student_id, TeamProjectTeam.tech_stack, TeamProjectTeam.shared_contract_json)
+        .join(TeamProjectTeam, TeamProjectTeam.id == TeamProjectMember.team_id)
+        .where(TeamProjectMember.student_id.in_(student_ids))
+    )
+    if exclude_team_id is not None:
+        query = query.where(TeamProjectTeam.id != exclude_team_id)
+    out: dict[int, set] = {sid: set() for sid in student_ids}
+    for sid, stack_key, contract in (await db.execute(query)).all():
+        stack = TECH_STACKS_BY_KEY.get(stack_key or "")
+        family = _family_of(stack) if stack else None
+        if family:
+            out[sid].add(f"family:{family}")
+        try:
+            data = json.loads(contract) if contract else {}
+        except ValueError:
+            data = {}
+        for part in ("css_framework", "ai", "userbot"):
+            tag = (data.get(part) or {}).get("tag") if isinstance(data, dict) else None
+            if isinstance(tag, str):
+                out[sid].add(tag)
+    return out
 
 
 async def create_team_project(
@@ -224,9 +265,11 @@ async def create_team_project(
     skills_by_id = await build_skill_levels(db, [s.id for s in students])
     last_theme, last_stack = await _last_used_theme_and_stack(db, teacher_id)
     try:
+        history = await fullstack_history_by_student(db, [s.id for s in students])
         stacks = pick_stacks_for_teams(
             [[skills_by_id[s.id] for s in members] for members in chunks],
             _cycle_sample(TECH_STACKS, len(chunks), avoid_key=last_stack),
+            past=[[history.get(s.id, set()) for s in members] for members in chunks],
         )
     except NoFittingStack:
         raise HTTPException(

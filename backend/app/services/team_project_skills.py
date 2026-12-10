@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.course import Course
 from app.models.lesson import Lesson, LessonCompletion
 from app.models.project import Project
-from app.services.team_project_constants import SKILL_AREAS, course_in_area
+from app.services.team_project_constants import LEVEL_AREAS, course_in_area
 
 INTERMEDIATE_FROM = 0.3
 ADVANCED_FROM = 0.8
@@ -42,7 +42,7 @@ def level_for(ratio: float, has_verified_project: bool) -> str:
 
 
 async def build_skill_levels(db: AsyncSession, student_ids: List[int]) -> Dict[int, Dict[str, AreaSkill]]:
-    """{student_id: {area: AreaSkill}} for every area in SKILL_AREAS (Beginner when unseen).
+    """{student_id: {area: AreaSkill}} for every area in LEVEL_AREAS (task areas + tool areas) (Beginner when unseen).
     Three grouped queries regardless of how many students."""
     if not student_ids:
         return {}
@@ -50,7 +50,7 @@ async def build_skill_levels(db: AsyncSession, student_ids: List[int]) -> Dict[i
     courses = (await db.execute(select(Course.id, Course.title))).all()
     area_courses: Dict[str, List[int]] = {
         area: [cid for cid, title in courses if course_in_area(title, area)]
-        for area in SKILL_AREAS
+        for area in LEVEL_AREAS
     }
     lesson_totals = dict((await db.execute(
         select(Lesson.course_id, func.count(Lesson.id)).where(Lesson.is_active == True).group_by(Lesson.course_id)  # noqa: E712
@@ -73,7 +73,7 @@ async def build_skill_levels(db: AsyncSession, student_ids: List[int]) -> Dict[i
     out: Dict[int, Dict[str, AreaSkill]] = {}
     for sid in student_ids:
         skills = {}
-        for area in SKILL_AREAS:
+        for area in LEVEL_AREAS:
             best = 0.0
             for cid in area_courses[area]:
                 total = lesson_totals.get(cid, 0)

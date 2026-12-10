@@ -64,8 +64,8 @@ async def test_levels_from_finished_courses_and_a_verified_project(async_client,
     assert skills["html_css"].level == "Advanced" and skills["html_css"].ratio == 1.0
     assert skills["javascript"].level == "Intermediate"
     assert skills["react"].level == "Beginner" and skills["flask"].level == "Beginner"
-    from app.services.team_project_constants import SKILL_AREAS
-    assert set(skills) == set(SKILL_AREAS) and "django" in skills and "telegram" in skills
+    from app.services.team_project_constants import LEVEL_AREAS
+    assert set(skills) == set(LEVEL_AREAS) and "django" in skills and "telegram" in skills
 
 
 async def test_empty_input_and_unknown_student_are_safe(async_client, db_session):
@@ -77,7 +77,7 @@ async def test_empty_input_and_unknown_student_are_safe(async_client, db_session
 
 # ── the explicit course -> area map ─────────────────────────────────────────
 
-from app.services.team_project_constants import AREA_COURSES, SKILL_AREAS, course_in_area
+from app.services.team_project_constants import AREA_COURSES, LEVEL_AREAS, SKILL_AREAS, course_in_area
 
 # All 69 active course titles on production (2026-10-13, incl. the 7 new courses: 4 API courses, Docker, Linux, Postman/OpenAPI). Every mapped title must exist here, so a
 # typo or a renamed course cannot silently drop students out of an area.
@@ -111,7 +111,7 @@ PRODUCTION_TITLES = {
 def test_every_mapped_title_is_a_real_course():
     mapped = {t for titles in AREA_COURSES.values() for t in titles}
     assert mapped <= PRODUCTION_TITLES, mapped - PRODUCTION_TITLES
-    assert set(AREA_COURSES) == set(SKILL_AREAS)
+    assert set(AREA_COURSES) == set(LEVEL_AREAS)
 
 
 def test_kids_courses_and_mixed_capstones_map_to_no_area():

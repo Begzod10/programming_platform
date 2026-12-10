@@ -111,7 +111,7 @@ SHARTNOMA QOIDALARI:
 - `interface_contract.files` — faqat yuqoridagi fayl ro'yxatlaridan; HAR BIR fayl aynan BITTA vazifada bo'lsin. Skelet fayllari faqat skelet egasining vazifasida bo'lsin.
 - `interface_contract.skill_area` — bot vazifalari uchun `aiogram` (handler ham, baza qatlami ham). Boshqa sohani yozma.
 - Bot tokeni `.env` da (BOT_TOKEN) saqlanadi, kodga yozilmaydi; har a'zo BotFather orqali o'zining test botini yaratadi.
-- Baza qatlami (`bot/core/`) boshqa vazifalardan oldin tayyor bo'lsin: handler vazifalari unga tayanadi (`depends_on`).
+- Baza qatlami (`bot/core/`) boshqa vazifalardan oldin tayyor bo'lsin: handler vazifalari unga tayanadi (`depends_on`).{chr(10) + userbot_rule(blueprint) if blueprint.get("userbot") else ""}
 {_member_area_table(members_summary)}"""
 
 
@@ -171,7 +171,7 @@ def _member_area_table(members_summary: list[dict]) -> str:
     in JavaScript), so the model gets that table instead of guessing from the overall level."""
     rows = []
     for i, m in enumerate(members_summary):
-        areas = {a: lv for a, lv in (m.get("area_levels") or {}).items() if lv != "Beginner"}
+        areas = {a: lv for a, lv in (m.get("area_levels") or {}).items() if lv != "Beginner" and a in _SKILL_AREAS}
         if not m.get("area_levels"):
             continue
         listed = ", ".join(f"{a}={lv}" for a, lv in areas.items()) or "hech qaysi soha (unga FAQAT html_css, required_level Beginner: sahifa markup'i yoki stil fayli)"
@@ -215,7 +215,7 @@ SHARTNOMA QOIDALARI:
 - `interface_contract.produces` va `consumes` — FAQAT yuqoridagi endpoint `id` lari (aynan shunday yozilgan). Endpointni qaysi vazifa yaratsa (backend) — o'sha `produces`ga, uni chaqirgan vazifa `consumes`ga yozadi. Har endpoint aynan bitta vazifada `produces` bo'ladi.
 - `interface_contract.files` — faqat yuqoridagi fayl ro'yxatlaridan; HAR BIR fayl aynan BITTA vazifada bo'lsin (ikki a'zoga bitta fayl berilmasin). Skelet fayllari faqat skelet egasining (yuqorida ko'rsatilgan a'zo) vazifasida bo'lsin.
 - `interface_contract.skill_area` — vazifa uchun kerak soha: html_css, javascript, python, flask, django, fastapi, node, sql dan biri. Frontend sahifalar odatda javascript (faqat markup/CSS bo'lsa html_css), Flask backend flask, Django backend django, FastAPI backend fastapi, Express backend node.{react_rule}
-- Frontend vazifalari backend tayyor bo'lishini kutmasin: shartnomadagi javob shaklida lokal soxta ma'lumot bilan ishlasin.{chr(10) + ai_rule(blueprint) if blueprint.get("ai") else ""}
+- Frontend vazifalari backend tayyor bo'lishini kutmasin: shartnomadagi javob shaklida lokal soxta ma'lumot bilan ishlasin.{chr(10) + ai_rule(blueprint) if blueprint.get("ai") else ""}{chr(10) + css_rule(blueprint) if blueprint.get("css_framework") else ""}
 {_member_area_table(members_summary)}"""
 
 
@@ -256,7 +256,7 @@ TALABLAR:
 - Har bir vazifa aniq bir fayl/sahifa/komponentga tegishli bo'lsin (masalan "login sahifasi", "navbar", "profil kartasi"), shunda a'zolar bir-birining ishiga deyarli tegmasdan parallel ishlay oladi.
 - Vazifalar sonini jamoa a'zolari soniga TENG qil — har bir a'zoga (jumladan eng kuchli a'zoga ham) bittadan vazifa. `assign_to_member_index` qiymatlari 0 dan {len(members_summary) - 1} gacha bo'lgan har bir indeksni ANIQ BIR MARTA ishlatishi SHART (takrorlanmasligi va hech biri tashlab ketilmasligi kerak).
 - Har bir a'zoning HOZIRGI yo'nalishiga mos qism ber: a'zo xulosasida "CURRENT FOCUS" yoki "Current technologies" yozilgan bo'lsa, vazifa shu texnologiyada bo'lsin (masalan JavaScript o'rganayotgan a'zoga frontend/JS qismi). "Earlier (not recently practiced)" ro'yxatidagi texnologiyalar bo'yicha murakkab vazifa BERMA — a'zo ularni yaqinda mashq qilmagan.
-- Vazifaga a'zo o'rganmagan framework yoki kutubxonani (Redux, Pinia, TypeScript, Tailwind, Bootstrap, SASS va h.k.) QO'SHMA. Faqat a'zoning xulosasida (kurs yoki texnologiya sifatida) uchraydigan texnologiyalardan foydalan; ular bo'lmasa oddiy HTML/CSS/JavaScript bilan yoz.
+- Vazifaga a'zo o'rganmagan framework yoki kutubxonani (Redux, Pinia, TypeScript, Tailwind, Bootstrap, SASS va h.k.) QO'SHMA (shartnomada CSS freymvork ko'rsatilgan bo'lsa — faqat o'shani ishlat). Faqat a'zoning xulosasida (kurs yoki texnologiya sifatida) uchraydigan texnologiyalardan foydalan; ular bo'lmasa oddiy HTML/CSS/JavaScript bilan yoz.
 - A'zo yonida "Python/Django tajribasi: YOQ" yozilgan bo'lsa, unga Django/Python/Flask backend vazifasini BERMA — uni faqat tajribasi "bor" a'zoga ber. Agar jamoada hech kimda Python tajribasi bo'lmasa, backend qismini eng yuqori darajali a'zoga ber va uni sodda qil. Frontend/JavaScript o'rgangan a'zoga frontend qismini ber.
 - `required_level` har doim shu vazifaga tayinlangan a'zoning vazifa sohasidagi (`skill_area`) darajasiga TENG bo'lsin (a'zolar jadvali bo'lsa — o'sha jadvaldagi daraja) — oshmasin ham, pastroq ham bo'lmasin (Beginner a'zoga Advanced vazifa berilmaydi, Advanced a'zoga esa Intermediate vazifa BERILMAYDI). Vazifaning murakkabligi ham shu darajaga mos bo'lsin: Advanced a'zoga eng murakkab ishlar (backend/arxitektura, holat boshqaruvi, xatolarni boshqarish, validatsiya), Beginner a'zoga sodda, aniq qadamli ishlar. Kuchli a'zoga yengil vazifa berma.
 - `depends_on` — bu vazifa ro'yxatidagi BOSHQA vazifalarning 0-dan boshlanuvchi INDEKSLARI (ro'yxatdagi o'rni), boshqa hech narsa emas. O'z-o'ziga bog'liqlik va aylanma bog'liqlik (A→B→A) bo'lmasin.
@@ -362,9 +362,14 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     ]
 
     if blueprint:
-        # Full Stack phase 2: a web team with an Advanced backend member also builds the AI endpoint.
-        from app.services.team_project_blueprints import add_ai_feature
-        blueprint = add_ai_feature(blueprint, members_summary)
+        # Full Stack: a web team with an Advanced backend member also builds the AI endpoint; the AI provider,
+        # the CSS framework (web) and the userbot library (bot) rotate towards what the members have not had yet.
+        from app.services.team_project_blueprints import add_ai_feature, add_css_framework, add_userbot_feature
+        from app.services.team_project_service import fullstack_history_by_student
+        history = await fullstack_history_by_student(db, [m.student_id for m in members], exclude_team_id=team_id)
+        blueprint = add_ai_feature(blueprint, members_summary, history)
+        blueprint = add_css_framework(blueprint, members_summary, history)
+        blueprint = add_userbot_feature(blueprint, members_summary, history)
 
     theme = THEMES_BY_KEY.get(team.theme, {"label": team.theme})
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack, {"frontend": team.tech_stack, "backend": ""})
@@ -724,10 +729,53 @@ _MIGRATION_CRITERIA = (
 _MODEL_FILES = ("models.py",)
 def ai_rule(blueprint: dict) -> str:
     ai = blueprint["ai"]
-    return (f"- AI qismi: `{ai['endpoint']}` ({ai['file']}) — {ai['purpose_uz']}. AI modelini (Groq / Gemini / OpenAI) "
-            "o'quvchining O'Z kaliti bilan chaqiradi: kalit faqat muhit o'zgaruvchisidan (AI_API_KEY) o'qiladi, repoga "
-            "HECH QACHON yozilmaydi; kalit bo'lmasa soxta javob (`mock: true`) qaytaradi. Bu qism faqat Advanced "
-            "backend a'zosiga tegishli.")
+    label = ai.get("provider_label") or "Groq / Gemini / OpenAI"
+    via = f" (`{ai['sdk']}` kutubxonasi yoki {ai['host']} API)" if ai.get("sdk") else ""
+    return (f"- AI qismi: `{ai['endpoint']}` ({ai['file']}) — {ai['purpose_uz']}. AI modeli — {label}{via}: "
+            "o'quvchining O'Z kaliti bilan chaqiriladi, kalit faqat muhit o'zgaruvchisidan (AI_API_KEY) o'qiladi, repoga "
+            "HECH QACHON yozilmaydi; kalit bo'lmasa soxta javob (`mock: true`) qaytaradi (pullik provayder uchun ham "
+            "kalitsiz ishlaydi). Bu qism faqat Advanced backend a'zosiga tegishli.")
+
+
+def css_rule(blueprint: dict) -> str:
+    css = blueprint["css_framework"]
+    how = {"css_tailwind": "Tailwind utility klasslari (CDN yoki tailwind.config bilan)",
+           "css_bootstrap": "Bootstrap 5 grid va komponentlari (CDN yoki npm)",
+           "css_sass": "SCSS fayllari (`.scss`: o'zgaruvchilar, nesting, partial/mixin), CSS ga kompilyatsiya qilinadi"}
+    return (f"- Sahifalar {css['label']} bilan bezaladi: {how.get(css['tag'], css['label'])}. Jamoada boshqa CSS "
+            "freymvork QO'SHILMAYDI.")
+
+
+def userbot_rule(blueprint: dict) -> str:
+    ub = blueprint["userbot"]
+    return (f"- Userbot qismi: `{ub['file']}` — {ub['label']} kutubxonasi bilan o'quvchining o'z Telegram hisobi nomidan "
+            "ishlaydigan yordamchi (masalan bot statistikasini o'qish yoki xabarni kanalga yuborish). api_id/api_hash faqat "
+            "muhit o'zgaruvchilaridan (TG_API_ID, TG_API_HASH) o'qiladi; `*.session` fayli .gitignore da. Bu qism faqat "
+            f"{ub['label']} kursini o'tgan a'zoga tegishli.")
+
+
+def _css_criteria(blueprint: dict) -> tuple:
+    css = blueprint["css_framework"]
+    return (f"Sahifa stillari {css['label']} bilan yozilgan (faqat ulangan emas, sahifa elementlari haqiqatan shu bilan "
+            "bezalgan); boshqa CSS freymvork qo'shilmagan",
+            f"Стили страниц написаны на {css['label']} (не просто подключён — элементы страниц реально оформлены им); "
+            "другие CSS-фреймворки не добавлены")
+
+
+def _ai_provider_criteria(blueprint: dict) -> tuple:
+    ai = blueprint["ai"]
+    return (f"AI modeli {ai['provider_label']} orqali chaqiriladi (`{ai['sdk']}` yoki {ai['host']}); javob endpoint "
+            "natijasida ishlatiladi",
+            f"Модель AI вызывается через {ai['provider_label']} (`{ai['sdk']}` или {ai['host']}); ответ используется в "
+            "результате эндпоинта")
+
+
+def _userbot_criteria(blueprint: dict) -> tuple:
+    ub = blueprint["userbot"]
+    return (f"Userbot {ub['label']} bilan yozilgan; api_id/api_hash faqat TG_API_ID/TG_API_HASH muhit o'zgaruvchilaridan "
+            "o'qiladi, `*.session` fayli .gitignore da va repoga tushmaydi",
+            f"Userbot написан на {ub['label']}; api_id/api_hash читаются только из переменных окружения "
+            "TG_API_ID/TG_API_HASH, файл `*.session` в .gitignore и не попадает в репозиторий")
 
 
 _AI_CRITERIA = (
@@ -809,6 +857,13 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
         if ai and ai.get("file") in files:
             for uz, ru in _AI_CRITERIA:
                 add(task, uz, ru)
+            if ai.get("provider_label"):
+                add(task, *_ai_provider_criteria(blueprint))
+        if blueprint.get("css_framework") and any(f.startswith("frontend/") for f in files):
+            add(task, *_css_criteria(blueprint))
+        ub = blueprint.get("userbot")
+        if ub and ub.get("file") in files:
+            add(task, *_userbot_criteria(blueprint))
         if is_react_blueprint(blueprint):
             if any(is_react_code_file(f) for f in files):
                 add(task, *_REACT_TYPES_CRITERIA)
