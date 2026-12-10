@@ -3,7 +3,9 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
 from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +19,7 @@ from app.schemas.fullstack import (
 from app.services import fullstack_certificate as fc
 from app.services.teacher_students import teacher_student_ids_subquery
 from app.services.notification_service import notify_fullstack_decided, notify_fullstack_defense_requested
+from app.utils.fullstack_certificate_pdf import render_certificate_pdf
 
 router = APIRouter()
 
@@ -252,9 +255,7 @@ def _strip_private(o):
     return o
 
 
-@router.get("/verify/{code}", response_model=VerifyOut)
-async def verify_certificate(code: str, db: AsyncSession = Depends(get_db)):
-    """Public (no auth). Never exposes phone, email, username, student id or the revoke reason."""
+async def _verify_data(db: AsyncSession, code: str) -> VerifyOut:
     row = (await db.execute(
         select(FullStackCertificate, Student.full_name)
         .join(Student, Student.id == FullStackCertificate.student_id)
@@ -271,6 +272,27 @@ async def verify_certificate(code: str, db: AsyncSession = Depends(get_db)):
         teacher_full_name=teacher_name or "—",
         evidence=_strip_private(_loads(cert.evidence_json) or []),
         revoked=cert.revoked_at is not None, revoked_at=cert.revoked_at)
+
+
+@router.get("/verify/{code}", response_model=VerifyOut)
+async def verify_certificate(code: str, db: AsyncSession = Depends(get_db)):
+    """Public (no auth). Never exposes phone, email, username, student id or the revoke reason."""
+    return await _verify_data(db, code)
+
+
+@router.get("/verify/{code}/pdf")
+async def verify_certificate_pdf(code: str, lang: str = Query("uz", pattern="^(uz|ru)$"),
+                                 db: AsyncSession = Depends(get_db)):
+    """Public printable certificate: same data as /verify/{code}, revoked ones get a watermark.
+    no-store so a revoke is visible immediately."""
+    v = await _verify_data(db, code)
+    pdf = await run_in_threadpool(
+        render_certificate_pdf, code=v.code, full_name=v.full_name, issued_at=v.issued_at,
+        teacher_name=v.teacher_full_name, evidence=v.evidence, revoked=v.revoked, lang=lang)
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'inline; filename="fullstack-{v.code}.pdf"',
+        "Cache-Control": "no-store",
+    })
 
 
 @router.get("/teacher/certificates", response_model=list[TeacherCertificateOut])

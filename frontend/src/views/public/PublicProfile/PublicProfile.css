@@ -576,3 +576,4 @@
 }
 
 .pp-fs-badge { display: inline-block; margin: 6px 0; padding: 4px 12px; border-radius: 999px; background: rgba(108,92,231,0.14); color: #6c5ce7; border: 1px solid rgba(108,92,231,0.3); font-weight: 600; font-size: 13px; text-decoration: none; }
+.pp-fs-badge--pdf { margin-left: 8px; }

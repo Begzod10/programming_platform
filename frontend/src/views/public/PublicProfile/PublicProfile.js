@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { API_URL, resolveImageUrl } from '../../../api/search/base';
 import './PublicProfile.css';
+import { fullStackCertPdfUrl } from '../../../components/fullstack/certPdf';
 import { Flame, Trophy } from 'lucide-react';
 
 const LEVEL_PALETTE = {
@@ -155,6 +156,16 @@ export default function PublicProfile() {
                             href={`/verify/${encodeURIComponent(data.fullstack_certificate.code)}`}
                         >
                             🎓 Full Stack Developer
+                        </a>
+                    )}
+                    {data.fullstack_certificate && (
+                        <a
+                            className="pp-fs-badge pp-fs-badge--pdf"
+                            href={fullStackCertPdfUrl(data.fullstack_certificate.code, true)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            ⬇ Сертификат PDF
                         </a>
                     )}
                     <div className="pp-hero__joined">На платформе с {new Date(data.joined_at).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</div>

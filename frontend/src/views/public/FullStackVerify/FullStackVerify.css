@@ -18,3 +18,5 @@
 .fsv-empty__sub { margin-top: 6px; color: #6b7280; }
 .fsv-spinner { width: 32px; height: 32px; border: 3px solid #d9dcea; border-top-color: #6c5ce7; border-radius: 50%; animation: fsv-spin 0.8s linear infinite; }
 @keyframes fsv-spin { to { transform: rotate(360deg); } }
+.fsv-pdf { display: inline-block; margin-top: 14px; padding: 8px 16px; border-radius: 10px; background: #1565c0; color: #fff; font-weight: 600; text-decoration: none; }
+.fsv-pdf:hover { background: #0d4fa0; }
