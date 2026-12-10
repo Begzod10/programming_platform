@@ -12,6 +12,7 @@ class RequirementOut(BaseModel):
     done: bool
     progress: str
     evidence: list[Any] = []
+    items: list[Any] = []
     teacher_check: bool = False
 
 
@@ -51,7 +52,8 @@ class DecideChecks(BaseModel):
     live_change: bool
     algorithms: bool
     accessibility: bool
-    userbot: bool          # the student's own Telethon/Pyrogram userbot works live (requirement "userbot")
+    userbot_telethon: bool  # the student's own Telethon userbot works live (requirement "userbot_telethon")
+    userbot_pyrogram: bool  # the student's own Pyrogram userbot works live (requirement "userbot_pyrogram")
 
 
 class DecideIn(BaseModel):

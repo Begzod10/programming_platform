@@ -101,7 +101,7 @@ async def test_review_prompt_carries_repo_facts(db_session, submitted_task):  # 
 async def test_committed_env_file_warns_but_keeps_the_grade(db_session, submitted_task):  # noqa: F811
     task = submitted_task
     review = AsyncMock(return_value=("raw", _PARSED, "mock", 1))
-    confirm = AsyncMock(return_value=("raw", {"confirmed": ["ai"]}, "mock", 1))
+    confirm = AsyncMock(return_value=("raw", {"confirmed": ["ai_openai"]}, "mock", 1))
     snap = {**_snapshot(["backend/app.py", "backend/ai_service.py", ".env"]),
             "content_text": "### backend/ai_service.py\n```\nfrom openai import OpenAI\n```"}
     with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=snap)), \
@@ -113,7 +113,7 @@ async def test_committed_env_file_warns_but_keeps_the_grade(db_session, submitte
     await db_session.refresh(task)
     assert task.status == TaskStatus.approved and task.ai_score == 90       # the grade is untouched
     data = json.loads(task.skills_json)
-    assert "ai" in data["detected"] and "ai" not in data["confirmed"]
+    assert "ai_openai" in data["detected"] and "ai_openai" not in data["confirmed"]
     fb = json.loads(task.ai_feedback_json)
     assert len(fb["warnings"]) == 1 and ".env" in fb["warnings"][0] and len(fb["warnings_ru"]) == 1
 

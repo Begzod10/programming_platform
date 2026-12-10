@@ -30,3 +30,8 @@
 .fsr-git p { margin: 6px 0 0; }
 .fsr-btn-secondary { background: transparent; color: inherit; border: 1px solid currentColor; }
 .fsr-cert-pdf { margin-left:8px; }
+/* every option of an "all of" requirement (backends, CSS frameworks, AI providers) */
+.fsr-chips { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 0 30px; }
+.fsr-chip { border:1px dashed #5b638a; color:#9aa3c7; border-radius:999px; padding:1px 10px; font-size:.8rem; }
+.fsr-chip-done { border-style:solid; border-color:#3fb37f; color:#7fe0b0; }
+.fsr-chip-done::before { content:'✓ '; }

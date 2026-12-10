@@ -282,7 +282,8 @@ async def test_stacks_counts_backend_families_not_stack_keys(async_client, db_se
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="fastapi", tasks=[_task(s, "fastapi")])
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="react_fastapi", tasks=[_task(s, "fastapi")])
     r = _req(await fc.compute_requirements(db_session, s), "stacks")
-    assert r["done"] is False and r["progress"] == "FastAPI"
+    assert r["done"] is False and r["progress"] == "1/4"
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, stack="react_express", tasks=[_task(s, "node")])
     r = _req(await fc.compute_requirements(db_session, s), "stacks")
-    assert r["done"] is True and "Node/Express" in r["progress"]
+    assert r["done"] is False and r["progress"] == "2/4"
+    assert [i["label"] for i in r["items"] if i["done"]] == ["FastAPI", "Node/Express"]

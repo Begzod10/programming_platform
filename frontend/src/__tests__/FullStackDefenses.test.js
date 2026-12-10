@@ -50,34 +50,38 @@ test('lists open defense with random file link', async () => {
   expect(screen.getByLabelText("Jonli o'zgartirish")).toBeInTheDocument();
   expect(screen.getByLabelText('Algoritmlar')).toBeInTheDocument();
   expect(screen.getByLabelText('Accessibility')).toBeInTheDocument();
-  expect(screen.getByLabelText('Userbot ishlaydi (Telethon/Pyrogram)')).toBeInTheDocument();
+  expect(screen.getByLabelText('Userbot ishlaydi (Telethon)')).toBeInTheDocument();
+  expect(screen.getByLabelText('Userbot ishlaydi (Pyrogram)')).toBeInTheDocument();
 });
 
 test('approve sends all four checks true', async () => {
   render(<FullStackDefenses />);
   await screen.findByText('Aziz Aliyev');
-  ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility', 'Userbot ishlaydi (Telethon/Pyrogram)']
-    .forEach(l => fireEvent.click(screen.getByLabelText(l)));
+  ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility', 'Userbot ishlaydi (Telethon)',
+    'Userbot ishlaydi (Pyrogram)'].forEach(l => fireEvent.click(screen.getByLabelText(l)));
   fireEvent.click(screen.getByRole('button', { name: 'Tasdiqlash' }));
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [url, , body] = posts()[0];
   expect(url).toBe('http://test/api/v1/fullstack/teacher/defenses/7/decide');
   expect(JSON.parse(body)).toEqual(expect.objectContaining({
     decision: 'approve',
-    checks: { explain_code: true, live_change: true, algorithms: true, accessibility: true, userbot: true },
+    checks: { explain_code: true, live_change: true, algorithms: true, accessibility: true,
+      userbot_telethon: true, userbot_pyrogram: true },
     notes: {},
   }));
 });
 
 const LABELS = ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility',
-  'Userbot ishlaydi (Telethon/Pyrogram)'];
+  'Userbot ishlaydi (Telethon)', 'Userbot ishlaydi (Pyrogram)'];
 
-test('approve stays disabled until the userbot check is ticked', async () => {
+test('approve stays disabled until both userbot checks are ticked', async () => {
   render(<FullStackDefenses />);
   await screen.findByText('Aziz Aliyev');
   LABELS.slice(0, 4).forEach(l => fireEvent.click(screen.getByLabelText(l)));
   expect(screen.getByRole('button', { name: 'Tasdiqlash' })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText('Userbot ishlaydi (Telethon/Pyrogram)'));
+  fireEvent.click(screen.getByLabelText('Userbot ishlaydi (Telethon)'));
+  expect(screen.getByRole('button', { name: 'Tasdiqlash' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText('Userbot ishlaydi (Pyrogram)'));
   expect(screen.getByRole('button', { name: 'Tasdiqlash' })).not.toBeDisabled();
 });
 

@@ -8,8 +8,9 @@ const CHECKS = [
     ['live_change', "Jonli o'zgartirish", 'Живое изменение'],
     ['algorithms', 'Algoritmlar', 'Алгоритмы'],
     ['accessibility', 'Accessibility', 'Доступность'],
-    // requirement "userbot": the student shows their own Telethon/Pyrogram userbot live
-    ['userbot', 'Userbot ishlaydi (Telethon/Pyrogram)', 'Userbot работает (Telethon/Pyrogram)'],
+    // requirements "userbot_telethon" / "userbot_pyrogram": the student shows both of their own userbots live
+    ['userbot_telethon', 'Userbot ishlaydi (Telethon)', 'Userbot работает (Telethon)'],
+    ['userbot_pyrogram', 'Userbot ishlaydi (Pyrogram)', 'Userbot работает (Pyrogram)'],
 ];
 const EMPTY_CHECKS = Object.fromEntries(CHECKS.map(([key]) => [key, false]));
 

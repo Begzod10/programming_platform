@@ -207,3 +207,21 @@ describe('teacher-checked requirement (userbot)', () => {
     expect(screen.getByText('1 / 1')).toBeInTheDocument();
   });
 });
+
+describe('requirements that need every option (items)', () => {
+  test('each option is a chip marked done or missing', async () => {
+    mockRequest.mockResolvedValue(me({ requirements: [
+      req({ key: 'stacks', title_uz: '4 ta backend', done: false, progress: '2/4', items: [
+        { key: 'fastapi', label: 'FastAPI', done: true }, { key: 'django', label: 'Django', done: false },
+        { key: 'flask', label: 'Flask', done: true }, { key: 'express', label: 'Node/Express', done: false },
+      ] }),
+    ] }));
+    render(<FullStackRoadmap />);
+    expect(await screen.findByText('2/4')).toBeInTheDocument();
+    const fastapi = screen.getByText('FastAPI');
+    expect(fastapi).toHaveClass('fsr-chip', 'fsr-chip-done');
+    expect(screen.getByText('Django')).toHaveClass('fsr-chip');
+    expect(screen.getByText('Django')).not.toHaveClass('fsr-chip-done');
+    expect(screen.getByText('Django')).toHaveAttribute('title', "Hali yo'q");
+  });
+});

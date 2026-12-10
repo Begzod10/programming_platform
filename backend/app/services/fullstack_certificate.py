@@ -6,7 +6,7 @@ defense request is refused.
 """
 import json
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Awaitable, Callable, Optional
 
@@ -25,7 +25,6 @@ from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_ti
 MIN_LEVEL = "Advanced"
 MIN_TASK_SCORE = 85
 MIN_PROJECTS_PER_LAYER = 2
-MIN_STACKS = 2
 MIN_PEER_AVG = 4.0
 MIN_PEER_RATINGS = 4
 MIN_SKILL_TASKS = 1   # phase 2: one qualifying task per skill requirement
@@ -63,6 +62,9 @@ class RequirementResult:
     done: bool
     progress: str
     evidence: list
+    # Every option of a requirement that needs ALL of its options (backends, CSS frameworks, AI providers):
+    # [{"key", "label", "done"}], shown on the roadmap as one chip each.
+    items: list = field(default_factory=list)
 
 
 @dataclass
@@ -164,24 +166,43 @@ async def _check_integrator(db, student_id):
     return RequirementResult(bool(rows), f"{min(len(rows), 1)}/1", evidence)
 
 
-_FAMILY_LABELS = {"flask": "Flask", "express": "Node/Express", "django": "Django", "fastapi": "FastAPI"}
+# Every backend family is required (FastAPI, Django, Flask and Node/Express), one qualifying backend task each.
+BACKEND_FAMILIES = (("fastapi", "FastAPI"), ("django", "Django"), ("flask", "Flask"), ("express", "Node/Express"))
+CSS_FRAMEWORKS = (("css_tailwind", "Tailwind"), ("css_bootstrap", "Bootstrap"), ("css_sass", "SASS"))
+AI_PROVIDERS = (("ai_openai", "OpenAI"), ("ai_groq", "Groq"), ("ai_gemini", "Gemini"), ("ai_anthropic", "Anthropic"))
+
+
+def _all_of(options, found: dict) -> RequirementResult:
+    """Done when every option has evidence; `found` maps an option key to its evidence entry."""
+    items = [{"key": k, "label": label, "done": k in found} for k, label in options]
+    n = sum(1 for i in items if i["done"])
+    return RequirementResult(n == len(options), f"{n}/{len(options)}", [found[k] for k, _ in options if k in found], items)
 
 
 async def _check_stacks(db, student_id):
-    """Distinct BACKEND families: "fastapi" and "react_fastapi" are one backend (FastAPI)."""
+    """Every BACKEND family: "fastapi" and "react_fastapi" are one backend (FastAPI)."""
     from app.services.team_project_blueprints import backend_family
-    families, evidence = [], []
+    found = {}
     for t, team, p in await _qualifying(db, student_id, "backend"):
         key = team.tech_stack
         if not key or key == "aiogram":
             continue
         family = backend_family(key) if key in TECH_STACKS_BY_KEY else key
-        if family in families:
-            continue
-        families.append(family)
-        evidence.append(_evidence(t, team, p))
-    labels = [_FAMILY_LABELS.get(f, f) for f in families]
-    return RequirementResult(len(families) >= MIN_STACKS, ", ".join(labels) or "0", evidence)
+        found.setdefault(family, _evidence(t, team, p))
+    return _all_of(BACKEND_FAMILIES, found)
+
+
+def _all_skills_check(options):
+    """Each option's skill tag confirmed in at least one qualifying task (not necessarily the same one)."""
+    async def check(db, student_id):
+        found = {}
+        for t, team, p in await _qualifying(db, student_id):
+            confirmed = confirmed_skills(t.skills_json)
+            for key, _ in options:
+                if key in confirmed:
+                    found.setdefault(key, _evidence(t, team, p))
+        return _all_of(options, found)
+    return check
 
 
 MIN_REACT_TS_PROJECTS = 2
@@ -332,11 +353,12 @@ REQUIREMENTS: list[Requirement] = [
     Requirement("frontend", "Frontend: 2 ta Advanced loyiha (85+)", "Frontend: 2 проекта Advanced (85+)", False, _check_frontend),
     Requirement("backend", "Backend: 2 ta Advanced loyiha (85+)", "Backend: 2 проекта Advanced (85+)", False, _check_backend),
     Requirement("integrator", "Integrator (lead) va A baho", "Интегратор (лид) с оценкой A", False, _check_integrator),
-    Requirement("stacks", "Kamida 2 xil backend stek", "Минимум 2 разных backend-стека", False, _check_stacks),
+    Requirement("stacks", "4 ta backend: FastAPI, Django, Flask, Node/Express",
+                "4 backend-а: FastAPI, Django, Flask, Node/Express", False, _check_stacks),
     Requirement("peers", "Jamoadoshlar bahosi 4.0+ (kamida 4 ta)", "Оценка команды 4.0+ (минимум 4)", False, _check_peers),
     Requirement("courses", "Asosiy kurslar tugatilgan", "Базовые курсы завершены", False, _check_courses),
-    Requirement("css_framework", "CSS freymvork (Tailwind/Bootstrap/SASS)", "CSS-фреймворк (Tailwind/Bootstrap/SASS)",
-                False, _skill_check("css_framework")),
+    Requirement("css_framework", "CSS: Tailwind, Bootstrap va SASS", "CSS: Tailwind, Bootstrap и SASS",
+                False, _all_skills_check(CSS_FRAMEWORKS)),
     Requirement("tests", "Testlar", "Тесты", False, _skill_check("tests")),
     Requirement("db_design", "Ma'lumotlar bazasi dizayni va migratsiyalar", "Дизайн базы данных и миграции",
                 False, _skill_check("migrations")),
@@ -347,8 +369,11 @@ REQUIREMENTS: list[Requirement] = [
     Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
                 False, _skill_check("openapi")),
     Requirement("react_ts", "React + TypeScript: 2 ta loyiha", "React + TypeScript: 2 проекта", False, _check_react_ts),
-    Requirement("ai", "AI integratsiya (kalit repoda emas)", "Интеграция AI (ключ не в репозитории)", False, _skill_check("ai")),
-    Requirement("userbot", "Telegram userbot (Telethon/Pyrogram) — himoyada", "Telegram userbot (Telethon/Pyrogram) — на защите",
+    Requirement("ai", "AI: OpenAI, Groq, Gemini va Anthropic (kalit repoda emas)",
+                "AI: OpenAI, Groq, Gemini и Anthropic (ключ не в репозитории)", False, _all_skills_check(AI_PROVIDERS)),
+    Requirement("userbot_telethon", "Telegram userbot (Telethon) — himoyada", "Telegram userbot (Telethon) — на защите",
+                False, None, teacher_check=True),
+    Requirement("userbot_pyrogram", "Telegram userbot (Pyrogram) — himoyada", "Telegram userbot (Pyrogram) — на защите",
                 False, None, teacher_check=True),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
@@ -363,7 +388,7 @@ async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
         out.append({
             "key": req.key, "title_uz": req.title_uz, "title_ru": req.title_ru,
             "locked": req.locked, "done": bool(res.done) and not req.locked,
-            "progress": res.progress, "evidence": res.evidence, "teacher_check": req.teacher_check,
+            "progress": res.progress, "evidence": res.evidence, "items": res.items, "teacher_check": req.teacher_check,
         })
     return out
 
