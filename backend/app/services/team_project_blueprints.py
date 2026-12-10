@@ -644,7 +644,8 @@ def endpoint_label(endpoint: dict) -> str:
 
 # ── AI feature (Full Stack phase 2, PR-D) ─────────────────────────────────────────────────────────────
 # A web team with an Advanced backend member gets one extra endpoint that calls an AI model with the
-# student's OWN key (free Groq/Gemini tiers are enough): the key comes from the environment, never the repo.
+# student's OWN key from the environment (never the repo); without a key it returns a mock answer, so a paid
+# provider (OpenAI / Anthropic) costs the student nothing. The provider rotates per team (add_ai_feature).
 AI_ENDPOINT_ID = "ai.assist"
 _AI_FILES = {"flask": "backend/ai_service.py", "fastapi": "backend/ai_service.py",
              "django": "backend/api/ai_service.py", "express": "backend/services/ai.js"}
@@ -716,19 +717,79 @@ def ai_owner_areas(blueprint: dict) -> tuple:
     return _AI_OWNER_AREAS.get(blueprint.get("backend_family"), ())
 
 
-def add_ai_feature(blueprint: dict, members: list[dict]) -> dict:
+def _lacking_first(options, eligible: list[dict], members: list[dict], history: Optional[dict]) -> Optional[dict]:
+    """The option (from `eligible`, in `options` order) that the most of `members` have not had yet;
+    `history` is {student_id: set of tags}. None when nothing is eligible."""
+    if not eligible:
+        return None
+    history = history or {}
+
+    def missing(opt):
+        return sum(1 for m in members if opt["tag"] not in history.get(m.get("student_id"), set()))
+    best = max(missing(o) for o in eligible)
+    return next(o for o in options if o in eligible and missing(o) == best)
+
+
+def _studied(members: list[dict], area: str) -> list[dict]:
+    return [m for m in members if (m.get("area_levels") or {}).get(area, "Beginner") != "Beginner"]
+
+
+def add_css_framework(blueprint: dict, members: list[dict], history: Optional[dict] = None) -> dict:
+    """A web blueprint plus the CSS framework its pages are styled with: one somebody in the team has studied,
+    preferring the one most members have not had yet. Unchanged for a bot, when already set, or when nobody
+    studied any framework. Returns a new dict."""
+    from app.services.team_project_constants import CSS_FRAMEWORK_OPTIONS
+    if blueprint.get("kind") == "bot" or "css_framework" in blueprint:
+        return blueprint
+    eligible = [o for o in CSS_FRAMEWORK_OPTIONS if _studied(members, o["area"])]
+    choice = _lacking_first(CSS_FRAMEWORK_OPTIONS, eligible, members, history)
+    if choice is None:
+        return blueprint
+    bp = copy.deepcopy(blueprint)
+    bp["css_framework"] = dict(choice)
+    return bp
+
+
+USERBOT_FILE = "bot/userbot/client.py"
+_PYTHON_AREAS = ("aiogram", "python")
+
+
+def add_userbot_feature(blueprint: dict, members: list[dict], history: Optional[dict] = None) -> dict:
+    """A bot blueprint plus one userbot piece (Telethon or Pyrogram): only when a member who studied that library
+    can also write the bot's Python, preferring the library most members have not had yet. Returns a new dict."""
+    from app.services.team_project_constants import USERBOT_OPTIONS
+    if blueprint.get("kind") != "bot" or "userbot" in blueprint:
+        return blueprint
+    eligible = [o for o in USERBOT_OPTIONS
+                if any(any(_studied([m], a) for a in _PYTHON_AREAS) for m in _studied(members, o["area"]))]
+    choice = _lacking_first(USERBOT_OPTIONS, eligible, members, history)
+    if choice is None:
+        return blueprint
+    bp = copy.deepcopy(blueprint)
+    bp["files"]["backend"].append(USERBOT_FILE)
+    bp["userbot"] = {**choice, "file": USERBOT_FILE}
+    return bp
+
+
+def add_ai_feature(blueprint: dict, members: list[dict], history: Optional[dict] = None) -> dict:
     """The same blueprint plus the AI endpoint, its backend file and purpose — only for a web blueprint whose team
-    has a member at Advanced in the backend's own course. Idempotent; returns a new dict, never mutates the input."""
+    has a member at Advanced in the backend's own course. The provider (OpenAI / Groq / Gemini / Anthropic) is the
+    one those Advanced members have had least. Idempotent; returns a new dict, never mutates the input."""
+    from app.services.team_project_constants import AI_PROVIDER_OPTIONS
     if blueprint.get("kind") == "bot" or "ai" in blueprint or blueprint.get("theme") not in AI_PURPOSES:
         return blueprint
     areas = ai_owner_areas(blueprint)
-    if not any((m.get("area_levels") or {}).get(a) == "Advanced" for m in members for a in areas):
+    owners = [m for m in members if any((m.get("area_levels") or {}).get(a) == "Advanced" for a in areas)]
+    if not owners:
         return blueprint
+    provider = _lacking_first(AI_PROVIDER_OPTIONS, list(AI_PROVIDER_OPTIONS), owners, history)
     bp = copy.deepcopy(blueprint)
     family = bp["backend_family"]
     purpose = AI_PURPOSES[bp["theme"]]
     bp["endpoints"].append(_ai_endpoint())
     bp["files"]["backend"].append(_AI_FILES[family])
     bp["ai"] = {"endpoint": AI_ENDPOINT_ID, "file": _AI_FILES[family], "areas": list(areas),
-                "purpose_uz": purpose["uz"], "purpose_ru": purpose["ru"]}
+                "purpose_uz": purpose["uz"], "purpose_ru": purpose["ru"],
+                "tag": provider["tag"], "provider_label": provider["label"],
+                "sdk": provider["sdk_js"] if family == "express" else provider["sdk_py"], "host": provider["host"]}
     return bp

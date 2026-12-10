@@ -136,8 +136,20 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
         held[ai_owner].append(ai["file"])
         weight[ai_owner] += 2
 
+    # The userbot piece (bot teams): a member who studied that library (Telethon / Pyrogram) and can write the
+    # bot's Python, preferably not the integrator.
+    ub = blueprint.get("userbot") or {}
+    if ub:
+        able_ub = [i for i in range(n) if _has_area(members[i], ub["area"])
+                   and _area_for(members[i], held[i] + [ub["file"]], members, preferred) is not None]
+        if not able_ub:
+            raise AssignmentImpossible("nobody who studied the userbot library can own the userbot piece")
+        ub_owner = min(able_ub, key=lambda i: (i == owner, weight[i], i))
+        held[ub_owner].append(ub["file"])
+        weight[ub_owner] += 2
+
     markup, scripts = _split_frontend([f for f in files["frontend"] if f not in fskel])
-    backend_units = [("backend", f) for f in files["backend"] if f != ai.get("file")]
+    backend_units = [("backend", f) for f in files["backend"] if f not in (ai.get("file"), ub.get("file"))]
     unit_order = backend_units + [("js", f) for f in scripts] + [("markup", f) for f in markup]
     unassigned = list(unit_order)
 
@@ -277,13 +289,19 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
             "- Frontend — React + TypeScript (Vite, react-router, oddiy CSS). Har sahifa `frontend/src/pages/*.tsx` dagi "
             "funksional komponent; props, state va API javoblari `frontend/src/types.ts` dagi interfeyslar bilan tiplanadi, "
             "`any` ishlatilmaydi; so'rovlar faqat `frontend/src/api.ts` orqali. Redux, Next.js va boshqa yangi kutubxona "
-            "QO'SHMA; Tailwind ixtiyoriy (faqat uni o'rgangan a'zo uchun).")
+            "QO'SHMA.")
     else:
         tech_rule = ("- Faqat a'zoning xulosasida uchraydigan texnologiyalardan foydalan; yangi framework yoki kutubxona "
-                     "(Redux, TypeScript, Tailwind, Bootstrap va h.k.) QO'SHMA.")
+                     "(Redux, TypeScript va h.k.) QO'SHMA.")
+    from app.services.team_project_planner import ai_rule, css_rule, userbot_rule
+    if blueprint.get("css_framework"):
+        tech_rule += "\n" + css_rule(blueprint)
+    elif not bot:
+        tech_rule += "\n- CSS freymvork (Tailwind, Bootstrap, SASS) QO'SHMA: oddiy CSS bilan yoz."
     if blueprint.get("ai"):
-        from app.services.team_project_planner import ai_rule
         tech_rule += "\n" + ai_rule(blueprint)
+    if blueprint.get("userbot"):
+        tech_rule += "\n" + userbot_rule(blueprint)
     return f"""Sen tajribali dasturlash o'qituvchisisiz. {len(members)} nafar o'quvchidan iborat jamoa "{theme_label}" mavzusida, {kind} texnologiyalarida kichik, real loyiha quradi.
 
 {_INJECTION_GUARD}
