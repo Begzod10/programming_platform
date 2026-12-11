@@ -308,3 +308,9 @@ async def test_dropped_ignores_malformed_skills_json(async_client, db_session, r
     team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
     await _set_skills(db_session, team, raw)
     assert _req(await fc.compute_requirements(db_session, s), "tests")["dropped"] == []
+
+
+def test_openapi_requirement_title_is_per_task():
+    req = next(r for r in fc.REQUIREMENTS if r.key == "openapi")
+    assert req.title_uz == "OpenAPI / Postman (o'z vazifangiz endpointlari)"
+    assert req.title_ru == "OpenAPI / Postman (эндпоинты вашей задачи)"

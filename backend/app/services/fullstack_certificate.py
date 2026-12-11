@@ -416,7 +416,7 @@ REQUIREMENTS: list[Requirement] = [
                 False, _skill_check("docker", "ci")),
     Requirement("git_workflow", "Git workflow: 2 ta PR, jamoadosh approve qilgan",
                 "Git workflow: 2 PR с approve от участника команды", False, _check_git_workflow),
-    Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
+    Requirement("openapi", "OpenAPI / Postman (o'z vazifangiz endpointlari)", "OpenAPI / Postman (эндпоинты вашей задачи)",
                 False, _skill_check("openapi")),
     Requirement("react_ts", "React + TypeScript: 2 ta loyiha", "React + TypeScript: 2 проекта", False, _check_react_ts),
     Requirement("ai", "AI: OpenAI, Groq, Gemini va Anthropic (kalit repoda emas)",
