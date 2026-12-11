@@ -27,3 +27,5 @@ venv/
 *.js~
 *.swp
 backend/test.db
+test.db
+test_*.db

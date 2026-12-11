@@ -270,13 +270,15 @@ async def on_lesson_completed(db: AsyncSession, student_id: int, lesson_id: int)
     raises into the completion flow."""
     try:
         cfg = await get_config(db)
-        if not cfg.enabled:
-            return None
         day = today_local()
-        if is_rest_day(day, cfg):
-            return None   # rest day: no lock tracking, no bonus
+        if not cfg.enabled or is_rest_day(day, cfg):
+            # rest day: no lock tracking, no bonus. Commit anyway: get_config may have
+            # just seeded the config row, and an open write would block the next writer.
+            await db.commit()
+            return None
         student = (await db.execute(select(Student).where(Student.id == student_id))).scalar_one_or_none()
         if not student or student.is_demo:
+            await db.commit()
             return None
         row = await _get_or_create(db, student_id, day, cfg.base_lessons)
         completed = await count_completed_on(db, student_id, day)
