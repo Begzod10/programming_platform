@@ -1,0 +1,32 @@
+/* Student dashboard: Full Stack certificate card (inside .db-dark, uses .db-card) */
+.fsd { padding:20px 22px; margin-top:18px; }
+.fsd-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px; }
+.fsd-title { font-weight:700; font-size:1.02rem; }
+.fsd-link { color:#b7adfb; font-size:.85rem; text-decoration:none; white-space:nowrap; }
+.fsd-body { display:grid; grid-template-columns:130px 1fr; gap:20px; align-items:center; }
+.fsd-ring { position:relative; width:130px; height:130px; }
+.fsd-ring svg { width:100%; height:100%; transform:rotate(-90deg); }
+.fsd-ring-bg { fill:none; stroke:rgba(255,255,255,.08); stroke-width:10; }
+.fsd-ring-fg { fill:none; stroke:#8b7bf2; stroke-width:10; stroke-linecap:round; transition:stroke-dashoffset 1s ease; }
+.fsd-ring-text { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.fsd-ring-text b { font-size:1.6rem; }
+.fsd-ring-text small, .fsd-stat small { color:#9aa3c7; font-size:.72rem; }
+.fsd-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+.fsd-stat { background:rgba(255,255,255,.04); border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:3px; }
+.fsd-stat b { font-size:1.15rem; }
+.fsd-next { margin-top:12px; padding:9px 12px; border-radius:12px; font-size:.85rem;
+    background:rgba(251,191,36,.08); border:1px solid rgba(251,191,36,.3); }
+.fsd-cap { margin-top:10px; font-size:.85rem; color:#c9cff0; }
+.fsd-badge { display:inline-block; border-radius:999px; padding:1px 9px; font-size:.75rem; font-weight:700; }
+.fsd-ok { background:rgba(54,224,107,.15); color:#7fe0b0; }
+.fsd-no { background:rgba(240,85,107,.15); color:#f58a9a; }
+.fsd-wait { background:rgba(251,191,36,.15); color:#fcd34d; }
+.fsd-cert { margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; }
+.fsd-btn { padding:7px 14px; border-radius:999px; text-decoration:none; font-weight:700; font-size:.85rem; color:#7ef0a3;
+    background:rgba(54,224,107,.12); border:1px solid rgba(54,224,107,.3); }
+@media (max-width:860px) { .fsd-stats { grid-template-columns:1fr 1fr; } }
+@media (max-width:560px) {
+    .fsd { padding:16px; }
+    .fsd-body { grid-template-columns:1fr; justify-items:center; }
+    .fsd-main { width:100%; }
+}
