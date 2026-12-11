@@ -452,8 +452,6 @@ async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) 
     stats = await _student_stats(db, ids)
     certs = {c.student_id: c for c in (await db.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id.in_(ids)))).scalars()}
-    caps = {c.student_id: c for c in (await db.execute(
-        select(FullStackCapstone).where(FullStackCapstone.student_id.in_(ids)))).scalars()}
     open_def = {sid for (sid,) in (await db.execute(
         select(FullStackDefense.student_id).where(
             FullStackDefense.student_id.in_(ids), FullStackDefense.status == REQUESTED))).all()}
@@ -470,10 +468,6 @@ async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) 
             next_step=_next_step(reqs),
             certificate={"code": cert.code, "revoked": cert.revoked_at is not None} if cert else None,
             open_defense=s.id in open_def,
-            capstone=({"title": caps[s.id].title, "topic_status": caps[s.id].topic_status,
-                       "status": caps[s.id].status, "ai_score": caps[s.id].ai_score,
-                       "attempts": caps[s.id].attempts or 0, "max_attempts": fcap.MAX_ATTEMPTS}
-                      if s.id in caps else None),
         ))
     rows.sort(key=lambda r: (-r["done"], -r["qualifying"], -(r["avg_score"] or -1), r["full_name"].lower()))
     return RatingOut(computed_at=now, groups=[{"id": g.id, "name": g.name} for g in groups], students=rows)
