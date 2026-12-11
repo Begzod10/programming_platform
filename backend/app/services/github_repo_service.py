@@ -126,7 +126,8 @@ def _select_paths(paths: list[str], max_files: int, *, capstone: bool,
 
     `prefer` (a team-project task contract's `files`): paths matching it
     (skill_signals.match_own_paths) come first, before the priority order,
-    so the student's own files are always read, still within max_files.
+    so the student's own files are always read, still within max_files
+    (own code/pages first, own dependency manifests last).
 
     Non-capstone: flat priority sort (tier, then path) — matches the
     original behavior, tuned for single-purpose lesson-exercise repos.
@@ -139,7 +140,7 @@ def _select_paths(paths: list[str], max_files: int, *, capstone: bool,
     """
     own = match_own_paths(paths, prefer) if prefer else []
     if own:
-        own = sorted(own, key=lambda p: (_priority_score(p), p))[:max_files]
+        own = sorted(own, key=lambda p: (_is_manifest(p), _priority_score(p), p))[:max_files]
         taken = set(own)
         rest = [p for p in paths if p not in taken]
         return own + _select_paths(rest, max_files - len(own), capstone=capstone)
@@ -170,6 +171,14 @@ def _select_paths(paths: list[str], max_files: int, *, capstone: bool,
         if not progressed:
             break
     return picked
+
+
+_MANIFEST_RE = re.compile(r"^(requirements[^/]*\.txt|package[^/]*\.json|pyproject\.toml)$")
+
+
+def _is_manifest(path: str) -> bool:
+    """Dependency manifests: an own task's code and pages are read before them (prefer order)."""
+    return bool(_MANIFEST_RE.match(path.rsplit("/", 1)[-1].lower()))
 
 
 def _priority_score(path: str) -> int:

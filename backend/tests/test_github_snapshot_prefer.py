@@ -34,6 +34,13 @@ def test_select_paths_own_files_still_capped():
     assert picked == own[:4]
 
 
+def test_select_paths_own_manifests_come_last():
+    own = ["backend/requirements.txt", "backend/requirements-dev.txt", "frontend/package.json",
+           "frontend/package-lock.json", "pyproject.toml", "backend/routes.py", "frontend/src/pages/Home.tsx"]
+    picked = grs._select_paths(_low_priority_paths() + own, 3, capstone=False, prefer=own)
+    assert picked == ["backend/routes.py", "frontend/src/pages/Home.tsx", "backend/requirements.txt"]
+
+
 def test_zip_snapshot_prefers_own_files(tmp_path):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
