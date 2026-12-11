@@ -135,15 +135,43 @@ def _wanted_tokens(member: dict, unit_file: str, blueprint: dict) -> list[tuple[
     return out
 
 
-def want_score(member: dict, unit_file: str, blueprint: dict) -> int:
-    """How much `member` still needs the piece `unit_file` for the Full Stack certificate (0 = not at all)."""
-    return sum(score for score, _ in _wanted_tokens(member, unit_file, blueprint))
+def _advanced_in(member: dict, area: str | None) -> bool:
+    """Only an Advanced task can earn Full Stack certificate credit."""
+    return area is not None and _level_in(member, area) == "Advanced"
 
 
-def _why(member: dict, files: list[str], blueprint: dict) -> dict:
-    """{"uz", "ru"}: why this member got this piece, from the want tokens it matched ("" when none)."""
+def want_score(member: dict, unit_file: str, blueprint: dict, area: str | None) -> int:
+    """How much `member` still needs the piece `unit_file` for the Full Stack certificate (0 = not at all).
+    `area` is the skill area the member's task would declare with this piece: below Advanced the piece cannot
+    earn certificate credit, so each matched need counts 1 instead of 2."""
+    matched = _wanted_tokens(member, unit_file, blueprint)
+    if not matched:
+        return 0
+    full = _advanced_in(member, area)
+    return sum(score if full else min(score, 1) for score, _ in matched)
+
+
+def _token_fits_area(token: str, area: str, blueprint: dict) -> bool:
+    """A need is met only by a task in its layer: a Django task never closes the frontend gap and vice versa."""
+    from app.services.fullstack_certificate import task_layer
+    layer = task_layer({"skill_area": area})
+    css = (blueprint.get("css_framework") or {}).get("tag")
+    if token in ("frontend", css):
+        return layer == "frontend"
+    if token == "react_ts":
+        return area in ("react", "typescript")
+    if token in ("backend", "db_design") or token.startswith("family:") or token == (blueprint.get("ai") or {}).get("tag"):
+        return layer == "backend"
+    return False
+
+
+def _why(member: dict, files: list[str], blueprint: dict, area: str | None) -> dict:
+    """{"uz", "ru"}: why this member got this piece, from the want tokens it matched ("" when none). Only needs
+    this task can actually close count: its final skill `area` must be in the need's layer and Advanced."""
     from app.services.fullstack_certificate import AI_PROVIDERS, BACKEND_FAMILIES, CSS_FRAMEWORKS
     labels = dict(BACKEND_FAMILIES + CSS_FRAMEWORKS + AI_PROVIDERS)
+    if not _advanced_in(member, area):
+        return {"uz": "", "ru": ""}
     matched: list[str] = []
     for f in files:
         for _, toks in _wanted_tokens(member, f, blueprint):
@@ -151,6 +179,7 @@ def _why(member: dict, files: list[str], blueprint: dict) -> dict:
     ai = blueprint.get("ai") or {}
     if ai.get("file") in files and ai.get("tag") in set(member.get("wants") or ()):
         matched.append(ai["tag"])
+    matched = [t for t in matched if _token_fits_area(t, area, blueprint)]
     css = (blueprint.get("css_framework") or {}).get("tag")
     family = f"family:{blueprint.get('backend_family')}"
     uz, ru = [], []
@@ -207,8 +236,10 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
                        and _area_for(members[i], [ai["file"]], members, preferred) is not None]
         if not able_ai:
             raise AssignmentImpossible("nobody at Advanced can own the AI piece")
-        wanted_ai = ai.get("tag")
-        ai_owner = min(able_ai, key=lambda i: (wanted_ai not in (members[i].get("wants") or ()), i == owner, weight[i], i))
+        def wants_ai(i: int) -> bool:   # only an Advanced owner can earn the provider's certificate credit
+            return ai.get("tag") in (members[i].get("wants") or ()) and any(
+                (members[i].get("area_levels") or {}).get(a) == "Advanced" for a in ai.get("areas") or [])
+        ai_owner = min(able_ai, key=lambda i: (not wants_ai(i), i == owner, weight[i], i))
         held[ai_owner].append(ai["file"])
         weight[ai_owner] += 2
 
@@ -273,8 +304,8 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
         kinds = ["markup", "js", "backend"] if markup_only else ["backend", "js", "markup"]
         able_units = [u for u in unassigned if u[0] in kinds and feasible(i, u[1])]
         # the piece the member still needs for the certificate first, then the usual kind order
-        pick = min(able_units, key=lambda u: (-want_score(members[i], u[1], blueprint), kinds.index(u[0]),
-                                              unassigned.index(u)), default=None)
+        pick = min(able_units, key=lambda u: (-want_score(members[i], u[1], blueprint, _area_for(
+            members[i], held[i] + [u[1]], members, preferred)), kinds.index(u[0]), unassigned.index(u)), default=None)
         if pick is None:
             raise AssignmentImpossible(f"member {i} cannot take any piece")
         give(i, pick)
@@ -287,8 +318,10 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
         if not able:
             raise AssignmentImpossible(f"nobody can take {unit[1]}")
         # workload first; a wanted piece only breaks ties between equally loaded members
-        give(min(able, key=lambda i: (weight[i], -want_score(members[i], unit[1], blueprint), -LEVELS.get(_level_in(members[i], _area_for(
-            members[i], held[i] + [unit[1]], members, preferred)), 0), i)), unit)
+        def pass2_key(i: int):
+            area = _area_for(members[i], held[i] + [unit[1]], members, preferred)
+            return (weight[i], -want_score(members[i], unit[1], blueprint, area), -LEVELS.get(_level_in(members[i], area), 0), i)
+        give(min(able, key=pass2_key), unit)
 
     # Endpoints: bots tie flows to handler files by name; web teams share them among the backend holders.
     holders = [i for i in range(n) if any(_is_backend_file(f) for f in held[i])]
@@ -333,7 +366,7 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
                                    "consumes": consumes, "skill_area": area},
             "depends_on": depends,
             "estimated_hours": max(2, min(14, round(1.5 * len(held[i]) + 0.5 * len(produces[i])))),
-            "why": _why(members[i], held[i], blueprint),
+            "why": _why(members[i], held[i], blueprint, area),
         })
     return tasks
 

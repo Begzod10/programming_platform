@@ -19,20 +19,20 @@ def _fullstack(i, wants=(), **extra):
 
 def test_want_score_by_piece():
     bp = add_css_framework(get_blueprint("booking", "django"), [], tag="css_bootstrap")
-    m = {"wants": ["family:django", "css_bootstrap", "db_design"]}
-    assert want_score(m, "backend/api/views.py", bp) == 2
-    assert want_score(m, "backend/api/models.py", bp) == 3          # backend + the model file (db design)
-    assert want_score(m, "frontend/js/booking_form.js", bp) == 2    # the team's CSS framework
-    assert want_score({"wants": ["css_tailwind"]}, "frontend/js/booking_form.js", bp) == 0   # not this team's CSS
-    assert want_score({"wants": ["family:flask"]}, "backend/api/views.py", bp) == 0          # not this team's backend
-    assert want_score({}, "backend/api/views.py", bp) == 0
+    m = {"wants": ["family:django", "css_bootstrap", "db_design"], "level": "Advanced"}
+    assert want_score(m, "backend/api/views.py", bp, "django") == 2
+    assert want_score(m, "backend/api/models.py", bp, "django") == 3          # backend + the model file (db design)
+    assert want_score(m, "frontend/js/booking_form.js", bp, "javascript") == 2    # the team's CSS framework
+    assert want_score({"wants": ["css_tailwind"]}, "frontend/js/booking_form.js", bp, "javascript") == 0   # not this team's CSS
+    assert want_score({"wants": ["family:flask"]}, "backend/api/views.py", bp, "django") == 0          # not this team's backend
+    assert want_score({}, "backend/api/views.py", bp, "django") == 0
 
 
 def test_react_code_scores_for_react_ts():
     bp = get_blueprint("booking", "react_fastapi")
     react_file = next(f for f in bp["files"]["frontend"] if f.endswith(".tsx"))
-    assert want_score({"wants": ["react_ts"]}, react_file, bp) == 2
-    assert want_score({"wants": ["react_ts", "frontend"]}, react_file, bp) == 4
+    assert want_score({"wants": ["react_ts"], "level": "Advanced"}, react_file, bp, "react") == 2
+    assert want_score({"wants": ["react_ts", "frontend"], "level": "Advanced"}, react_file, bp, "react") == 4
 
 
 def test_the_member_who_needs_django_gets_the_backend_and_the_one_who_needs_frontend_the_pages():
@@ -129,3 +129,70 @@ def test_the_ai_piece_prefers_the_member_who_needs_that_provider():
     assert bp["ai"]["file"] in _files(tasks[2])
     assert tasks[2]["why"] == {"uz": f"AI: {label} kerak", "ru": f"AI: нужен {label}"}
     assert validate_plan(with_text(tasks), members, require_level_match=True, blueprint=bp) == []
+
+
+# --- final review fixes: `why` matches the task's area (I1), credit needs Advanced (I2) ---------------------
+
+def test_why_matches_the_final_area_frontend_wanted_but_backend_area():
+    """Member 0 (integrator) wants frontend but ends with a Django task (tie -> backend family): no frontend reason."""
+    bp = get_blueprint("booking", "django")
+    tasks = assign_blueprint(bp, [_fullstack(0, wants=["frontend"]), _fullstack(1)])
+    assert tasks[0]["interface_contract"]["skill_area"] == "django"
+    assert tasks[0]["why"] == {"uz": "", "ru": ""}
+
+
+def test_why_matches_the_final_area_backend_wanted_but_frontend_area():
+    bp = get_blueprint("booking", "flask")
+    members = [_fullstack(i, wants=["family:flask"] if i == 0 else [], flask="Advanced") for i in range(3)]
+    tasks = assign_blueprint(bp, members)
+    assert tasks[0]["interface_contract"]["skill_area"] == "javascript"
+    assert tasks[0]["why"] == {"uz": "", "ru": ""}
+
+
+def test_why_keeps_only_the_tokens_of_the_final_layer():
+    from app.services.team_project_assignment import _why
+    bp = add_css_framework(get_blueprint("booking", "django"), [], tag="css_tailwind")
+    m = _fullstack(0, wants=["frontend", "css_tailwind", "family:django", "db_design"])
+    files = ["backend/api/models.py", "frontend/js/booking_form.js"]
+    assert _why(m, files, bp, "django") == {"uz": "backend: Django kerak; ma'lumotlar bazasi dizayni kerak",
+                                            "ru": "backend: нужен Django; нужен дизайн базы данных"}
+    assert _why(m, files, bp, "javascript") == {"uz": "frontend: Tailwind kerak", "ru": "frontend: нужен Tailwind"}
+
+
+def test_want_score_counts_full_only_at_advanced():
+    bp = get_blueprint("booking", "django")
+    adv = {"wants": ["family:django", "db_design"], "level": "Advanced"}
+    mid = {"wants": ["family:django", "db_design"], "level": "Intermediate"}
+    assert want_score(adv, "backend/api/views.py", bp, "django") == 2
+    assert want_score(mid, "backend/api/views.py", bp, "django") == 1
+    assert want_score(adv, "backend/api/models.py", bp, "django") == 3
+    assert want_score(mid, "backend/api/models.py", bp, "django") == 2
+
+
+def test_the_advanced_member_gets_the_wanted_backend_before_an_intermediate_one():
+    """Both want Django and both can write it; only the Advanced one can earn certificate credit with it.
+    The Intermediate member (who chooses first) also wants frontend at Advanced, so takes the page instead."""
+    bp = get_blueprint("booking", "django")
+    lead = _fullstack(0)
+    mid = _fullstack(1, wants=["family:django", "frontend"])
+    mid["area_levels"]["django"] = "Intermediate"
+    adv = _fullstack(2, wants=["family:django"])
+    members = [lead, mid, adv]
+    tasks = assign_blueprint(bp, members)
+    backend = set(bp["files"]["backend"])
+    # each member's first file is its pass-1 pick (pass 2 may still hand out leftovers by workload)
+    assert _files(tasks[1])[0] not in backend
+    assert _files(tasks[2])[0] in backend
+    assert validate_plan(with_text(tasks), members, require_level_match=True, blueprint=bp) == []
+
+
+def test_an_intermediate_task_has_no_why():
+    bp = get_blueprint("booking", "django")
+    mid = _fullstack(1, wants=["family:django", "backend"])
+    mid["area_levels"]["django"] = "Intermediate"
+    mid["area_levels"]["javascript"] = "Beginner"
+    members = [_fullstack(0), mid, _fullstack(2)]
+    tasks = assign_blueprint(bp, members)
+    assert tasks[1]["interface_contract"]["skill_area"] == "django"
+    assert tasks[1]["required_level"] == "Intermediate"
+    assert tasks[1]["why"] == {"uz": "", "ru": ""}

@@ -46,10 +46,17 @@ def test_merge_texts_puts_why_into_the_contract():
     assert "why" not in plan["tasks"][0]["interface_contract"]          # nothing matched: no note
 
 
+async def _advanced_skills(db, student_ids):
+    """Advanced everywhere: only an Advanced task can earn certificate credit, so only it gets a `why`."""
+    from app.services.team_project_constants import LEVEL_AREAS
+    from app.services.team_project_skills import AreaSkill
+    return {sid: {a: AreaSkill("Advanced", 0.9) for a in LEVEL_AREAS} for sid in student_ids}
+
+
 async def test_the_saved_task_contract_carries_why(async_client, db_session):
     from app.services import fullstack_gaps
     from app.services.team_project_planner import generate_plan_for_team
-    from tests.test_fullstack_gaps import _fake_ai, _full_skills, _teacher_form_team
+    from tests.test_fullstack_gaps import _fake_ai, _teacher_form_team
     team, ids = await _teacher_form_team(async_client, db_session, "why")
 
     async def fake(db, sids):
@@ -57,7 +64,7 @@ async def test_the_saved_task_contract_carries_why(async_client, db_session):
 
     prompts = []
     with patch("app.services.team_project_planner.call_chain", new=_fake_ai(prompts)), \
-            patch("app.services.team_project_skills.build_skill_levels", new=_full_skills), \
+            patch("app.services.team_project_skills.build_skill_levels", new=_advanced_skills), \
             patch.object(fullstack_gaps, "member_wants", new=fake):
         await generate_plan_for_team(db_session, team.id)
     tasks = (await db_session.execute(select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalars().all()
