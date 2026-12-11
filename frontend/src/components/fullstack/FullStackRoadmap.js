@@ -152,6 +152,26 @@ const GitCheckPanel = ({ data, ru, request, onChecked }) => {
     );
 };
 
+// «Kerakli kurslar»: per certificate technology, course %, verified project and the resulting level.
+const RequiredCourses = ({ courses, ru }) => (
+    <div className="fsr-courses">
+        <strong>{ru ? 'Нужные курсы' : 'Kerakli kurslar'}</strong>
+        <div className="fsr-chips">
+            {courses.map(c => (
+                <span key={c.area} data-testid={`fsr-course-${c.area}`}
+                    className={`fsr-chip fsr-course${c.advanced ? ' fsr-course-adv' : ''}`}>
+                    {c.label} {c.percent}% · {c.has_project
+                        ? (ru ? '✓ проект' : '✓ loyiha')
+                        : (ru ? 'нет проекта' : "loyiha yo'q")} · {c.level}
+                </span>
+            ))}
+        </div>
+        <p className="fsr-muted">
+            {ru ? 'Advanced = курс 80% + 1 одобренный проект' : 'Advanced = kurs 80% + 1 tasdiqlangan loyiha'}
+        </p>
+    </div>
+);
+
 // Student: own roadmap (GET /me). Teacher: pass studentId for a read-only view of that student
 // (GET /teacher/students/{id}): no git check, no defense request.
 const FullStackRoadmap = ({ studentId = null }) => {
@@ -236,6 +256,8 @@ const FullStackRoadmap = ({ studentId = null }) => {
             <ul className="fsr-list">
                 {reqs.map(r => <RequirementRow key={r.key} r={r} ru={ru} />)}
             </ul>
+
+            {(data.required_courses || []).length > 0 && <RequiredCourses courses={data.required_courses} ru={ru} />}
 
             {!readOnly && !cert && reqs.some(r => r.key === 'capstone') && <CapstonePanel />}
 

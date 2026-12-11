@@ -264,3 +264,50 @@ test('drop explanations are in Russian when the language is ru', async () => {
     localStorage.removeItem('lang');
   }
 });
+
+const courses = [
+  { area: 'fastapi', label: 'FastAPI', percent: 80, has_project: true, level: 'Advanced', advanced: true },
+  { area: 'django', label: 'Django', percent: 90, has_project: false, level: 'Intermediate', advanced: false },
+];
+
+test('«Kerakli kurslar» shows one chip per course with percent, project and level', async () => {
+  mockRequest.mockResolvedValue(me({ required_courses: courses }));
+  render(<FullStackRoadmap />);
+  expect(await screen.findByText('Kerakli kurslar')).toBeInTheDocument();
+  const fastapi = screen.getByTestId('fsr-course-fastapi');
+  expect(fastapi).toHaveTextContent('FastAPI 80% · ✓ loyiha · Advanced');
+  expect(fastapi).toHaveClass('fsr-course-adv');
+  const django = screen.getByTestId('fsr-course-django');
+  expect(django).toHaveTextContent("Django 90% · loyiha yo'q · Intermediate");
+  expect(django).not.toHaveClass('fsr-course-adv');
+  expect(screen.getByText('Advanced = kurs 80% + 1 tasdiqlangan loyiha')).toBeInTheDocument();
+});
+
+test('«Нужные курсы» in Russian', async () => {
+  localStorage.setItem('lang', 'ru');
+  try {
+    mockRequest.mockResolvedValue(me({ required_courses: courses }));
+    render(<FullStackRoadmap />);
+    expect(await screen.findByText('Нужные курсы')).toBeInTheDocument();
+    expect(screen.getByTestId('fsr-course-fastapi')).toHaveTextContent('FastAPI 80% · ✓ проект · Advanced');
+    expect(screen.getByTestId('fsr-course-django')).toHaveTextContent('Django 90% · нет проекта · Intermediate');
+    expect(screen.getByText('Advanced = курс 80% + 1 одобренный проект')).toBeInTheDocument();
+  } finally {
+    localStorage.removeItem('lang');
+  }
+});
+
+test('no «Kerakli kurslar» section without data', async () => {
+  mockRequest.mockResolvedValue(me());
+  render(<FullStackRoadmap />);
+  await screen.findByText('4 / 6');
+  expect(screen.queryByText('Kerakli kurslar')).not.toBeInTheDocument();
+});
+
+test('teacher drawer (studentId) shows the same «Kerakli kurslar» row', async () => {
+  mockRequest.mockResolvedValue(me({ required_courses: courses }));
+  render(<FullStackRoadmap studentId={7} />);
+  expect(await screen.findByText('Kerakli kurslar')).toBeInTheDocument();
+  expect(screen.getByTestId('fsr-course-fastapi')).toHaveTextContent('FastAPI 80%');
+  expect(mockRequest).toHaveBeenCalledWith('http://test/api/v1/fullstack/teacher/students/7', 'GET', null, expect.anything());
+});
