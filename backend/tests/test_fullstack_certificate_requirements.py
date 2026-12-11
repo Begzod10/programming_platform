@@ -53,11 +53,10 @@ async def test_low_score_intermediate_and_unfinished_teams_do_not_count(async_cl
     s, t = await _setup(async_client, db_session)
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, ai_score=84)])
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, level="Intermediate")])
+    # a team still working (no final, deadline ahead, not closed by the teacher) does not count yet;
+    # a submitted final, even Rejected, closes the team (see test_fullstack_team_closed.py)
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
-                    team_status=TeamStatus.submitted, final_status="Rejected", tasks=[_task(s)])
-    # reviewed team whose final project is Rejected does not count either
-    await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
-                    team_status=TeamStatus.reviewed, final_status="Rejected", tasks=[_task(s)])
+                    team_status=TeamStatus.working, final_status=None, tasks=[_task(s)])
     r = _req(await fc.compute_requirements(db_session, s), "frontend")
     assert r["done"] is False and r["progress"] == "0/2"
 
@@ -231,7 +230,7 @@ async def test_skill_requirement_ignores_weak_unfinished_or_others_tasks(async_c
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
                     tasks=[_task(s, skills=["tests"], status=TaskStatus.changes_requested)])
     await make_team(db_session, teacher_id=t, students=[s], lead_id=s,
-                    team_status=TeamStatus.submitted, final_status="Rejected", tasks=[_task(s, skills=["tests"])])
+                    team_status=TeamStatus.working, final_status=None, tasks=[_task(s, skills=["tests"])])
     await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[_task(mate, skills=["tests"])])
     assert _req(await fc.compute_requirements(db_session, s), "tests")["done"] is False
 
