@@ -54,6 +54,9 @@ class DecideChecks(BaseModel):
     accessibility: bool
     userbot_telethon: bool  # the student's own Telethon userbot works live (requirement "userbot_telethon")
     userbot_pyrogram: bool  # the student's own Pyrogram userbot works live (requirement "userbot_pyrogram")
+    # the student showed their solo capstone working live (requirement "capstone_live"); a default so an
+    # older page that does not send it gets "not checked" instead of a 422
+    capstone_live: bool = False
 
 
 class DecideIn(BaseModel):
@@ -168,9 +171,69 @@ class RatingRow(BaseModel):
     next_step: Optional[RatingRequirement] = None
     certificate: Optional[RatingCertificate] = None
     open_defense: bool = False
+    # solo capstone: {"title", "topic_status", "status", "ai_score", "attempts", "max_attempts"} or None
+    capstone: Optional[dict] = None
 
 
 class RatingOut(BaseModel):
     computed_at: datetime
     groups: list[RatingGroup]
     students: list[RatingRow]
+
+
+# ---- solo capstone ----
+
+class CapstoneTopicIn(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(min_length=10, max_length=1000)
+
+
+class CapstoneSubmitIn(BaseModel):
+    repo_url: str = Field(max_length=500)
+    live_url: str = Field(max_length=500)
+
+
+class CapstoneOut(BaseModel):
+    id: Optional[int] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
+    topic_status: Optional[str] = None
+    topic_note: Optional[str] = None
+    repo_url: Optional[str] = None
+    live_url: Optional[str] = None
+    status: str
+    ai_score: Optional[int] = None
+    attempts: int
+    max_attempts: int
+    last_submitted_at: Optional[datetime] = None
+    checked_at: Optional[datetime] = None
+    unlocked: bool
+    can_submit: bool
+    block: Optional[dict] = None
+    items: list[Any] = []
+    result: dict = {}
+    history: list[Any] = []
+    ideas: list[Any] = []
+
+
+class TeacherCapstoneOut(BaseModel):
+    id: int
+    student_id: int
+    student_full_name: str
+    title: str
+    description: str
+    topic_status: str
+    topic_note: Optional[str] = None
+    repo_url: Optional[str] = None
+    live_url: Optional[str] = None
+    status: str
+    ai_score: Optional[int] = None
+    attempts: int
+    max_attempts: int
+    checked_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class CapstoneTopicDecideIn(BaseModel):
+    decision: Literal["approve", "reject"]
+    note: Optional[str] = Field(default=None, max_length=1000)

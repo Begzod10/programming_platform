@@ -175,7 +175,7 @@ async def test_courses_uses_course_completion(async_client, db_session, monkeypa
 async def test_locked_requirements_block_request(async_client, db_session, monkeypatch):
     s, _ = await _setup(async_client, db_session)
     reqs = await fc.compute_requirements(db_session, s)
-    assert len(reqs) == 16
+    assert len(reqs) == 18
     assert not any(r["locked"] for r in reqs)          # phase 2 complete: nothing is locked any more
     # the locking mechanism itself still works
     with_locked = list(fc.REQUIREMENTS) + [fc.Requirement("future", "F", "F", True, None)]

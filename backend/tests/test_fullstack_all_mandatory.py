@@ -169,7 +169,7 @@ async def test_userbot_is_two_teacher_checks(async_client, db_session):
     for key in ("userbot_telethon", "userbot_pyrogram"):
         r = _req(reqs, key)
         assert r["teacher_check"] is True and r["done"] is False and r["locked"] is False
-    assert {r["key"] for r in reqs if r["teacher_check"]} == {"userbot_telethon", "userbot_pyrogram"}
+    assert {r["key"] for r in reqs if r["teacher_check"]} == {"userbot_telethon", "userbot_pyrogram", "capstone_live"}
 
 
 async def test_every_requirement_has_items_list(async_client, db_session):
@@ -183,7 +183,7 @@ async def test_every_requirement_has_items_list(async_client, db_session):
 from tests.test_fullstack_certificate_defense import BASE, _user  # noqa: E402
 
 ALL_OK = {"explain_code": True, "live_change": True, "algorithms": True, "accessibility": True,
-          "userbot_telethon": True, "userbot_pyrogram": True}
+          "userbot_telethon": True, "userbot_pyrogram": True, "capstone_live": True}
 
 
 @pytest.fixture

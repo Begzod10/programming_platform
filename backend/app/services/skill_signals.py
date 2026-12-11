@@ -30,7 +30,8 @@ logger = logging.getLogger(__name__)
 CSS_TAGS = ("css_tailwind", "css_bootstrap", "css_sass")
 AI_PROVIDER_TAGS = ("ai_openai", "ai_groq", "ai_gemini", "ai_anthropic")
 SKILL_TAGS = CSS_TAGS + ("tests", "migrations", "docker", "ci_config", "openapi_spec", "react", "typescript") + AI_PROVIDER_TAGS
-_AI_TAGS = CSS_TAGS + ("tests", "migrations", "docker", "react", "typescript") + AI_PROVIDER_TAGS   # ci: GitHub Actions decides
+# ci: GitHub Actions decides; "auth" is detected only for the solo capstone (fullstack_capstone_checks.detect_auth)
+_AI_TAGS = CSS_TAGS + ("tests", "migrations", "docker", "react", "typescript", "auth") + AI_PROVIDER_TAGS
 _CONFIRM_TIMEOUT_S = 40
 
 _IGNORED = re.compile(r"(^|/)(node_modules|venv|\.venv|env|vendor|vendors|site-packages|dist|build)/", re.I)
@@ -100,6 +101,8 @@ _TAG_QUESTIONS = {
     "react": "react — sahifalar React funksional komponentlari (hook'lar, react-router) bilan haqiqatan qurilganmi?",
     "typescript": "typescript — TypeScript haqiqatan ishlatilganmi: props/state va API javoblari interfeys/type "
                   "bilan tiplangan, hamma joy `any` emas?",
+    "auth": "auth — ro'yxatdan o'tish/kirish haqiqatan ishlaydimi: parol hash qilinadi (bcrypt/passlib/argon2), "
+            "token yoki sessiya bilan himoyalangan endpointlar bor (faqat import emas)?",
 }
 
 

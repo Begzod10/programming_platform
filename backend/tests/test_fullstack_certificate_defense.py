@@ -34,7 +34,7 @@ def all_done(monkeypatch):
         return fc.RequirementResult(True, "ok", [])
     reqs = [fc.Requirement(r.key, r.title_uz, r.title_ru, False, ok)
             for r in fc.REQUIREMENTS if not r.locked]
-    assert len(reqs) == 16
+    assert len(reqs) == 18
     monkeypatch.setattr(fc, "REQUIREMENTS", reqs)
 
 
@@ -48,7 +48,7 @@ async def test_me_lists_requirements_and_locks(async_client, db_session):
     r = await async_client.get(f"{BASE}/me", headers=h)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert len(body["requirements"]) == 16
+    assert len(body["requirements"]) == 18
     assert body["can_request"] is False
     assert body["certificate"] is None and body["open_defense"] is None
     assert body["last_failed"] is None and body["retry_after"] is None
@@ -72,7 +72,7 @@ async def test_request_goes_to_latest_team_project_teacher(async_client, db_sess
     assert body["teacher_id"] == tb and body["status"] == REQUESTED
     row = (await db_session.execute(
         select(FullStackDefense).where(FullStackDefense.id == body["id"]))).scalar_one()
-    assert len(json.loads(row.requirements_snapshot_json)) == 16
+    assert len(json.loads(row.requirements_snapshot_json)) == 18
     notes = (await db_session.execute(
         select(Notification).where(Notification.student_id == tb,
                                    Notification.type == "fullstack_defense"))).scalars().all()

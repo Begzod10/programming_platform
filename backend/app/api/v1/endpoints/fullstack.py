@@ -4,7 +4,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from sqlalchemy import case, func, select, update
@@ -12,16 +12,22 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import get_current_student, get_current_teacher, get_db
-from app.models.fullstack import FAILED, PASSED, REQUESTED, FullStackCertificate, FullStackDefense, FullStackGitCheck
+from app.models.fullstack import (
+    CAP_CHECKING, FAILED, PASSED, REQUESTED, TOPIC_APPROVED, TOPIC_PROPOSED, TOPIC_REJECTED,
+    FullStackCapstone, FullStackCertificate, FullStackDefense, FullStackGitCheck,
+)
 from app.models.user import Student, UserRole
 from app.schemas.fullstack import (
+    CapstoneOut, CapstoneSubmitIn, CapstoneTopicDecideIn, CapstoneTopicIn, TeacherCapstoneOut,
     DecideIn, DecideOut, DefenseOut, FullStackMe, GitCheckOut, RatingOut, RevokeIn, TeacherCertificateOut,
     TeacherDefenseOut, TeacherStudentRoadmap, VerifyOut,
 )
 from app.models.group import Group, student_groups
 from app.models.project import Project
 from app.models.team_project import TeamProjectMember, TeamProjectTask, TeamProjectTeam
+from app.services import fullstack_capstone as fcap
 from app.services import fullstack_certificate as fc
+from app.services.github_repo_service import parse_github_url
 from app.services.teacher_students import teacher_student_ids_subquery
 from app.services.notification_service import notify_fullstack_decided, notify_fullstack_defense_requested
 from app.utils.fullstack_certificate_pdf import render_certificate_pdf
@@ -370,10 +376,14 @@ def _ratio(progress: str) -> float:
 
 
 def _next_step(reqs: list[dict]) -> Optional[dict]:
-    """The automatic requirement still missing that is furthest along; ties keep REQUIREMENTS order."""
+    """The automatic requirement still missing that is furthest along; ties keep REQUIREMENTS order.
+    The capstone is the next step only once every team-project requirement is done (it unlocks after them)."""
     best, best_ratio = None, -1.0
+    capstone_open = fcap.prerequisites_done(reqs)
     for r in reqs:
         if r["done"] or r.get("teacher_check") or r.get("locked"):
+            continue
+        if r["key"] == "capstone" and not capstone_open:
             continue
         ratio = _ratio(r.get("progress"))
         if ratio > best_ratio:
@@ -421,6 +431,8 @@ async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) 
                         .group_by(TeamProjectTask.assigned_student_id))
     certs = {c.student_id: c for c in (await db.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id.in_(ids)))).scalars()}
+    caps = {c.student_id: c for c in (await db.execute(
+        select(FullStackCapstone).where(FullStackCapstone.student_id.in_(ids)))).scalars()}
     open_def = {sid for (sid,) in (await db.execute(
         select(FullStackDefense.student_id).where(
             FullStackDefense.student_id.in_(ids), FullStackDefense.status == REQUESTED))).all()}
@@ -440,6 +452,10 @@ async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) 
             next_step=_next_step(reqs),
             certificate={"code": cert.code, "revoked": cert.revoked_at is not None} if cert else None,
             open_defense=s.id in open_def,
+            capstone=({"title": caps[s.id].title, "topic_status": caps[s.id].topic_status,
+                       "status": caps[s.id].status, "ai_score": caps[s.id].ai_score,
+                       "attempts": caps[s.id].attempts or 0, "max_attempts": fcap.MAX_ATTEMPTS}
+                      if s.id in caps else None),
         ))
     rows.sort(key=lambda r: (-r["done"], -r["qualifying"], -(r["avg_score"] or -1), r["full_name"].lower()))
     return RatingOut(computed_at=now, groups=[{"id": g.id, "name": g.name} for g in groups], students=rows)
@@ -469,3 +485,140 @@ async def teacher_student_roadmap(student_id: int, db: AsyncSession = Depends(ge
         raise HTTPException(status_code=404, detail="Talaba topilmadi")
     return TeacherStudentRoadmap(student_id=student.id, full_name=student.full_name or student.username,
                                  **await _roadmap(db, student))
+
+
+# ---- solo capstone -------------------------------------------------------------------------------
+
+async def _capstone_out(db, student: Student) -> CapstoneOut:
+    cap = await fcap.get_capstone(db, student.id)
+    unlocked = fcap.prerequisites_done(await fc.compute_requirements(db, student.id))
+    return CapstoneOut(**fcap.capstone_out(cap, unlocked=unlocked, now=datetime.now(timezone.utc)))
+
+
+@router.get("/capstone", response_model=CapstoneOut)
+async def my_capstone(db: AsyncSession = Depends(get_db), student: Student = Depends(get_current_student)):
+    return await _capstone_out(db, student)
+
+
+@router.put("/capstone/topic", response_model=CapstoneOut)
+async def propose_capstone_topic(body: CapstoneTopicIn, db: AsyncSession = Depends(get_db),
+                                 student: Student = Depends(get_current_student)):
+    """Propose (or, until it is approved, change) the capstone topic; it goes to the student's own teacher."""
+    if student.role != UserRole.student:
+        raise HTTPException(status_code=403, detail="Faqat talaba mavzu taklif qila oladi")
+    cap = await fcap.get_capstone(db, student.id)
+    if cap is not None and cap.topic_status == TOPIC_APPROVED:
+        raise HTTPException(status_code=409, detail="Mavzu allaqachon tasdiqlangan")
+    teacher_id = await fc.own_teacher_id(db, student.id)
+    if not teacher_id:
+        raise HTTPException(status_code=409, detail="O'qituvchi topilmadi — avval jamoa loyihasiga qo'shiling")
+    if cap is None:
+        cap = FullStackCapstone(student_id=student.id, title="", description="")
+        db.add(cap)
+    cap.title, cap.description = body.title.strip(), body.description.strip()
+    cap.teacher_id, cap.topic_status, cap.topic_note = teacher_id, TOPIC_PROPOSED, None
+    try:
+        await db.commit()
+    except IntegrityError:   # a concurrent first proposal won
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Qayta urinib ko'ring")
+    return await _capstone_out(db, student)
+
+
+@router.post("/capstone/submit", response_model=CapstoneOut, status_code=status.HTTP_202_ACCEPTED)
+async def submit_capstone(body: CapstoneSubmitIn, background: BackgroundTasks, db: AsyncSession = Depends(get_db),
+                          student: Student = Depends(get_current_student)):
+    """Submit the GitHub repo + live URL; the check runs in the background (status "checking")."""
+    now = datetime.now(timezone.utc)
+    if not fcap.prerequisites_done(await fc.compute_requirements(db, student.id)):
+        raise HTTPException(status_code=409, detail="Avval jamoa loyihalari talablarini bajaring")
+    cap = await fcap.get_capstone(db, student.id)
+    block = fcap.submit_block(cap, now)
+    if block:
+        raise HTTPException(status_code=409, detail=block)
+    login = (student.github_username or "").strip()
+    if not login:
+        raise HTTPException(status_code=400, detail="Avval profilda GitHub loginingizni kiriting")
+    parsed = parse_github_url(body.repo_url)
+    if not parsed:
+        raise HTTPException(status_code=400, detail="GitHub repo manzili noto'g'ri")
+    if parsed[0].lower() != login.lower():
+        raise HTTPException(status_code=400, detail="Repo sizning GitHub akkauntingizda bo'lishi kerak")
+    live = body.live_url.strip()
+    if not live.lower().startswith("https://"):
+        raise HTTPException(status_code=400, detail="Jonli manzil https:// bilan boshlansin")
+    # conditional flip so two concurrent submits cannot both start a check or both count one attempt
+    res = await db.execute(
+        update(FullStackCapstone)
+        .where(FullStackCapstone.id == cap.id, FullStackCapstone.attempts == cap.attempts)
+        .values(repo_url=body.repo_url.strip(), live_url=live, status=CAP_CHECKING,
+                attempts=FullStackCapstone.attempts + 1, last_submitted_at=now)
+        .execution_options(synchronize_session=False))
+    if res.rowcount == 0:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail={"code": "checking", "message": "Tekshiruv davom etmoqda"})
+    cap_id = cap.id
+    await db.commit()
+    await db.refresh(cap)
+    background.add_task(fcap.run_check, cap_id)
+    return await _capstone_out(db, student)
+
+
+def _teacher_capstone(cap: FullStackCapstone, name: str) -> TeacherCapstoneOut:
+    return TeacherCapstoneOut(
+        id=cap.id, student_id=cap.student_id, student_full_name=name, title=cap.title,
+        description=cap.description, topic_status=cap.topic_status, topic_note=cap.topic_note,
+        repo_url=cap.repo_url, live_url=cap.live_url, status=cap.status, ai_score=cap.ai_score,
+        attempts=cap.attempts or 0, max_attempts=fcap.MAX_ATTEMPTS, checked_at=cap.checked_at,
+        updated_at=cap.updated_at)
+
+
+def _teacher_capstones_q(tid: int):
+    mine = teacher_student_ids_subquery(tid)
+    return (select(FullStackCapstone, Student.full_name, Student.username)
+            .join(Student, Student.id == FullStackCapstone.student_id)
+            .where((FullStackCapstone.teacher_id == tid) | FullStackCapstone.student_id.in_(select(mine.c.student_id))))
+
+
+@router.get("/teacher/capstones", response_model=list[TeacherCapstoneOut])
+async def teacher_capstones(db: AsyncSession = Depends(get_db), teacher: Student = Depends(get_current_teacher)):
+    """Capstones of the teacher's students: topics waiting for a decision first."""
+    rows = (await db.execute(_teacher_capstones_q(teacher.id).order_by(
+        case((FullStackCapstone.topic_status == TOPIC_PROPOSED, 0), else_=1),
+        FullStackCapstone.updated_at.desc(), FullStackCapstone.id.desc()))).all()
+    return [_teacher_capstone(c, fn or un) for c, fn, un in rows]
+
+
+async def _teacher_capstone_row(db, teacher: Student, capstone_id: int):
+    row = (await db.execute(_teacher_capstones_q(teacher.id).where(FullStackCapstone.id == capstone_id))).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Capstone topilmadi")
+    return row
+
+
+@router.post("/teacher/capstones/{capstone_id}/topic", response_model=TeacherCapstoneOut)
+async def decide_capstone_topic(capstone_id: int, body: CapstoneTopicDecideIn, db: AsyncSession = Depends(get_db),
+                                teacher: Student = Depends(get_current_teacher)):
+    cap, fn, un = await _teacher_capstone_row(db, teacher, capstone_id)
+    if cap.topic_status != TOPIC_PROPOSED:
+        raise HTTPException(status_code=409, detail="Mavzu allaqachon hal qilingan")
+    note = (body.note or "").strip() or None
+    if body.decision == "reject" and not note:
+        raise HTTPException(status_code=422, detail="Rad etish uchun izoh yozing")
+    cap.topic_status = TOPIC_APPROVED if body.decision == "approve" else TOPIC_REJECTED
+    cap.topic_note = note
+    cap.teacher_id = teacher.id
+    await db.commit()
+    await db.refresh(cap)
+    return _teacher_capstone(cap, fn or un)
+
+
+@router.post("/teacher/capstones/{capstone_id}/reset-attempts", response_model=TeacherCapstoneOut)
+async def reset_capstone_attempts(capstone_id: int, db: AsyncSession = Depends(get_db),
+                                  teacher: Student = Depends(get_current_teacher)):
+    """Give the student MAX_ATTEMPTS new attempts (the 24-hour wait still applies)."""
+    cap, fn, un = await _teacher_capstone_row(db, teacher, capstone_id)
+    cap.attempts = 0
+    await db.commit()
+    await db.refresh(cap)
+    return _teacher_capstone(cap, fn or un)
