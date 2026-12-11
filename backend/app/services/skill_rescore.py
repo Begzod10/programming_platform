@@ -32,10 +32,14 @@ def _json_dict(raw) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def is_spec_path_any(snap: dict) -> bool:
+    return any(is_spec_path(p) for p in snap.get("all_paths") or [])
+
+
 def rescore_skills(old: dict, snapshot: Optional[dict], contract: dict, blueprint: Optional[dict]) -> dict:
     """`old` skills dict -> re-scored dict. Pure; keeps every old key, overwrites `confirmed`,
     adds `dropped` (merged with earlier drop reasons, so a re-run keeps them), `rescore`,
-    `own_files`. An own spec with empty `produces` or no blueprint drops `openapi` as no_own_evidence."""
+    `own_files`. `teammate_file` only when the repo shows the tag but the student owns none of its evidence; an own spec that fails the produced endpoints (or empty `produces` / no blueprint) drops `openapi` as no_own_evidence."""
     if snapshot is None:
         return {**old, "rescore": "fetch_failed"}
     contract = contract if isinstance(contract, dict) else {}
@@ -54,6 +58,7 @@ def rescore_skills(old: dict, snapshot: Optional[dict], contract: dict, blueprin
         if check_spec(own_snap["spec_text"], sub)["ok"]:
             evidence.add("openapi")
 
+    old_dropped = old.get("dropped") if isinstance(old.get("dropped"), dict) else {}
     old_confirmed = _str_list(old.get("confirmed"))
     kept = sorted(t for t in old_confirmed if t in evidence)
     dropped = {}
@@ -62,9 +67,12 @@ def rescore_skills(old: dict, snapshot: Optional[dict], contract: dict, blueprin
             continue
         # whole-repo view: the tag (or its ci/openapi source) exists, but not in the student's files
         src = {"ci": "ci_config", "openapi": "openapi_spec"}.get(t, t)
-        dropped[t] = "teammate_file" if src in whole else "no_own_evidence"
+        owns = src in own_tags or (is_spec_path_any(own_snap) if src == "openapi_spec"
+                                   else bool(ss._matching_paths(ss._clean_paths(own_snap.get("all_paths") or []), src))
+                                   if src in ss._PATH_RULES else False)
+        dropped[t] = "teammate_file" if src in whole and not owns else "no_own_evidence"
     return {**old, "confirmed": kept,
-            "dropped": {**(old.get("dropped") or {}), **dropped}, "rescore": "ok", "own_files": own_files}
+            "dropped": {**old_dropped, **dropped}, "rescore": "ok", "own_files": own_files}
 
 
 async def _fetch(task: TeamProjectTask, own_files: list[str]) -> Optional[dict]:

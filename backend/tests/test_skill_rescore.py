@@ -60,7 +60,22 @@ def test_openapi_kept_when_own_spec_covers_produced_endpoints():
 
 def test_openapi_dropped_when_produced_endpoint_missing_from_spec():
     out = rescore_skills({"confirmed": ["openapi"]}, SPEC_SNAP, {"files": ["openapi.yaml"], "produces": ["a", "b"]}, BP)
-    assert out["confirmed"] == [] and out["dropped"] == {"openapi": "teammate_file"}
+    assert out["confirmed"] == [] and out["dropped"] == {"openapi": "no_own_evidence"}
+
+
+def test_openapi_with_own_spec_but_no_produces_is_no_own_evidence():
+    out = rescore_skills({"confirmed": ["openapi"]}, SPEC_SNAP, {"files": ["openapi.yaml"]}, BP)
+    assert out["dropped"] == {"openapi": "no_own_evidence"}
+
+
+def test_openapi_teammate_spec_is_teammate_file():
+    out = rescore_skills({"confirmed": ["openapi"]}, SPEC_SNAP, {"files": ["backend/app.py"], "produces": ["a"]}, BP)
+    assert out["dropped"] == {"openapi": "teammate_file"}
+
+
+def test_non_dict_old_dropped_is_ignored():
+    out = rescore_skills({"confirmed": ["react"], "dropped": ["junk"]}, SNAP, {"files": ["backend/app.py"]}, None)
+    assert out["dropped"] == {"react": "teammate_file"}
 
 
 async def _team_with_task(async_client, db_session, **task):
