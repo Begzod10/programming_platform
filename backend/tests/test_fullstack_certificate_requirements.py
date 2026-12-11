@@ -245,3 +245,66 @@ async def test_detected_but_unconfirmed_skill_does_not_count(async_client, db_se
     task.skills_json = _json.dumps({"detected": ["tests"], "confirmed": []})
     await db_session.commit()
     assert _req(await fc.compute_requirements(db_session, s), "tests")["done"] is False
+
+
+# ── roadmap: why a skill tag did not count ───────────────────────────────────
+
+async def _set_skills(db, team, raw):
+    task = (await db.execute(select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalar_one()
+    task.skills_json = raw
+    await db.commit()
+    return task
+
+
+async def test_tests_requirement_lists_dropped_reason(async_client, db_session):
+    import json as _json
+    s, t = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    task = await _set_skills(db_session, team, _json.dumps({"confirmed": [], "dropped": {"tests": "teammate_file"}}))
+    r = _req(await fc.compute_requirements(db_session, s), "tests")
+    assert r["done"] is False
+    assert r["dropped"] == [{"tag": "tests", "reason": "teammate_file",
+                             "task_title": task.title, "project_title": team.project_title}]
+
+
+async def test_teammate_tags_map_detector_names_and_dedupe(async_client, db_session):
+    import json as _json
+    s, t = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    await _set_skills(db_session, team, _json.dumps({
+        "confirmed": ["docker"], "teammate_tags": ["ci_config", "openapi_spec", "tests"],
+        "dropped": {"tests": "no_own_evidence"}}))
+    reqs = await fc.compute_requirements(db_session, s)
+    assert [(d["tag"], d["reason"]) for d in _req(reqs, "docker_ci")["dropped"]] == [("ci", "teammate_file")]
+    assert [(d["tag"], d["reason"]) for d in _req(reqs, "openapi")["dropped"]] == [("openapi", "teammate_file")]
+    # both sources name `tests`: reported once (the re-score reason wins)
+    assert [(d["tag"], d["reason"]) for d in _req(reqs, "tests")["dropped"]] == [("tests", "no_own_evidence")]
+    assert _req(reqs, "db_design")["dropped"] == []
+
+
+async def test_dropped_only_on_not_done_requirements_and_options(async_client, db_session):
+    import json as _json
+    s, t = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s, skills=["tests"])])
+    await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    other = (await db_session.execute(select(TeamProjectTask).where(
+        TeamProjectTask.assigned_student_id == s, TeamProjectTask.team_id != team.id))).scalar_one()
+    other.skills_json = _json.dumps({"confirmed": ["css_tailwind"], "dropped": {
+        "tests": "teammate_file", "css_tailwind": "teammate_file", "css_sass": "no_own_evidence",
+        "react": "teammate_file"}})
+    await db_session.commit()
+    reqs = await fc.compute_requirements(db_session, s)
+    assert _req(reqs, "tests")["done"] is True and _req(reqs, "tests")["dropped"] == []
+    # Tailwind is done: only the missing SASS is explained
+    assert [d["tag"] for d in _req(reqs, "css_framework")["dropped"]] == ["css_sass"]
+    assert [d["tag"] for d in _req(reqs, "react_ts")["dropped"]] == ["react"]
+    assert _req(reqs, "frontend")["dropped"] == []
+
+
+@pytest.mark.parametrize("raw", ["not json", "[1]", '{"dropped": ["tests"], "teammate_tags": "tests"}',
+                                 '{"dropped": {"tests": 5}, "teammate_tags": [3, null]}'])
+async def test_dropped_ignores_malformed_skills_json(async_client, db_session, raw):
+    s, t = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[_task(s)])
+    await _set_skills(db_session, team, raw)
+    assert _req(await fc.compute_requirements(db_session, s), "tests")["dropped"] == []

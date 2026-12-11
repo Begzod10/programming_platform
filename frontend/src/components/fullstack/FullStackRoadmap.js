@@ -13,11 +13,25 @@ const fmtDate = (v, ru) => {
 
 const isHttp = (u) => /^https?:\/\//i.test(u || '');
 
+// Why a skill tag of a task did not count toward a requirement ('' for an unknown reason).
+const droppedText = (d, ru) => {
+    if (d.reason === 'teammate_file') {
+        return ru ? `${d.task_title}: файл ${d.tag} принадлежит товарищу — напишите его в своей задаче`
+            : `${d.task_title}: ${d.tag} fayli jamoadoshingizniki — o'z vazifangizda yozing`;
+    }
+    if (d.reason === 'no_own_evidence') {
+        return ru ? `${d.task_title}: ${d.tag} не найден в ваших файлах`
+            : `${d.task_title}: ${d.tag} o'z fayllaringizda topilmadi`;
+    }
+    return '';
+};
+
 const RequirementRow = ({ r, ru }) => {
     const [open, setOpen] = useState(false);
     const title = ru ? r.title_ru : r.title_uz;
     const icon = r.locked ? '🔒' : r.done ? '✅' : r.teacher_check ? '🧑‍🏫' : '⬜';
     const evidence = r.evidence || [];
+    const dropped = (r.dropped || []).filter(d => droppedText(d, ru));
     return (
         <li className={`fsr-row${r.locked ? ' fsr-locked' : ''}${r.teacher_check ? ' fsr-teacher' : ''}`}>
             <div className="fsr-row-main">
@@ -44,6 +58,13 @@ const RequirementRow = ({ r, ru }) => {
                         </span>
                     ))}
                 </div>
+            )}
+            {!r.locked && !r.done && dropped.length > 0 && (
+                <ul className="fsr-dropped">
+                    {dropped.map((d, i) => (
+                        <li key={i} className="fsr-muted">{droppedText(d, ru)}</li>
+                    ))}
+                </ul>
             )}
             {open && (
                 <ul className="fsr-evidence">

@@ -14,6 +14,7 @@ class RequirementOut(BaseModel):
     evidence: list[Any] = []
     items: list[Any] = []
     teacher_check: bool = False
+    dropped: list[Any] = []
 
 
 class DefenseOut(BaseModel):
