@@ -56,3 +56,22 @@ async def test_roadmap_and_teacher_drawer_carry_required_courses(async_client, d
     assert [r["area"] for r in me["required_courses"]] == AREAS
     drawer = (await async_client.get(f"{BASE}/teacher/students/{a}", headers=th)).json()
     assert [r["area"] for r in drawer["required_courses"]] == AREAS
+
+
+async def test_percent_is_floored_so_79_6_is_not_shown_as_80(async_client, db_session):
+    a, _ = await _user(async_client, "rcf", db_session)
+    _r, lessons = await _course(db_session, "React Asoslari", 49, a)
+    await _done(db_session, a, lessons[:39])            # 39/49 = 79.6%
+    db_session.add(Project(student_id=a, title="p", description="d", difficulty_level="Beginner",
+                           status="Approved", points_earned=80))
+    await db_session.commit()
+    react = _by_area(await required_courses(db_session, a))["react"]
+    assert react["percent"] == 79 and react["level"] == "Intermediate" and react["advanced"] is False
+
+
+async def test_percent_floor_survives_float_error(async_client, db_session):
+    a, _ = await _user(async_client, "rcg", db_session)
+    _t, lessons = await _course(db_session, "TypeScript Asoslari", 100, a)
+    await _done(db_session, a, lessons[:29])            # 0.29 * 100 == 28.999… in floats
+    await db_session.commit()
+    assert _by_area(await required_courses(db_session, a))["typescript"]["percent"] == 29
