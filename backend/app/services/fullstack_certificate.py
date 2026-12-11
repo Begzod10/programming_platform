@@ -5,6 +5,7 @@ stored. While any requirement is `locked` (its check does not exist yet) a
 defense request is refused.
 """
 import json
+import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,8 @@ from app.services.fullstack_capstone import check_capstone
 from app.services.skill_signals import confirmed_skills
 from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_title
 from app.utils.datetime_utils import utcnow
+
+logger = logging.getLogger(__name__)
 
 MIN_LEVEL = "Advanced"
 MIN_TASK_SCORE = 85
@@ -453,6 +456,34 @@ async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
         out.append({"team_id": team.id, "project_title": team.project_title, **data})
     await db.commit()
     return out
+
+
+async def refresh_git_checks_for_team(team_id: int) -> None:
+    """Background job after a team submits its final: refresh_git_checks for every member with a GitHub
+    login. Own DB session (the request's is closed by then); every error is logged and swallowed, one
+    member's failure does not stop the others. It writes FullStackGitCheck.checked_at like the manual
+    button does, so that button waits its usual 10 minutes after this run (the data is fresh anyway)."""
+    from app.db.database import AsyncSessionLocal
+    from app.models.team_project import TeamProjectMember
+    from app.models.user import Student
+    try:
+        async with AsyncSessionLocal() as db:
+            member_ids = (await db.execute(
+                select(Student.id)
+                .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
+                .where(TeamProjectMember.team_id == team_id, Student.github_username.isnot(None))
+                .order_by(Student.id)
+            )).scalars().all()
+            for sid in member_ids:
+                try:
+                    student = await db.get(Student, sid)
+                    if student is not None and student.github_username:
+                        await refresh_git_checks(db, student)
+                except Exception:
+                    logger.exception("[fullstack-git] team=%s student=%s: automatic git check failed", team_id, sid)
+                    await db.rollback()
+    except Exception:
+        logger.exception("[fullstack-git] team=%s: automatic git check failed", team_id)
 
 
 _LOCKED: list = []   # every requirement is active since phase 2 PR-D

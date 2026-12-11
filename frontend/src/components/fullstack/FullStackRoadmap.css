@@ -28,6 +28,7 @@
 
 .fsr-git { margin: 10px 0; font-size: 14px; }
 .fsr-git p { margin: 6px 0 0; }
+.fsr-git-warn { color:#fbbf72; }
 .fsr-btn-secondary { background: transparent; color: inherit; border: 1px solid currentColor; }
 .fsr-cert-pdf { margin-left:8px; }
 /* every option of an "all of" requirement (backends, CSS frameworks, AI providers) */

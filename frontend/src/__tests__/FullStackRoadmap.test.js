@@ -311,3 +311,35 @@ test('teacher drawer (studentId) shows the same «Kerakli kurslar» row', async 
   expect(screen.getByTestId('fsr-course-fastapi')).toHaveTextContent('FastAPI 80%');
   expect(mockRequest).toHaveBeenCalledWith('http://test/api/v1/fullstack/teacher/students/7', 'GET', null, expect.anything());
 });
+
+const gitPending = req({ key: 'git_workflow', title_uz: 'Git workflow', done: false, progress: '0/2' });
+const noLogin = [{ project_title: 'Shop', names: ['Ali Valiyev', 'Vali'] }];
+
+test('warns about teammates without a GitHub login', async () => {
+  mockRequest.mockResolvedValue(me({ requirements: [gitPending], github_username: 'me',
+    teammates_without_github: noLogin }));
+  render(<FullStackRoadmap />);
+  expect(await screen.findByText("Jamoadoshda GitHub login yo'q: Ali Valiyev, Vali — ular approve qila olmaydi"))
+    .toBeInTheDocument();
+  expect(screen.getByText('Shop:')).toBeInTheDocument();
+});
+
+test('teammate warning in Russian and on the teacher drawer', async () => {
+  localStorage.setItem('lang', 'ru');
+  try {
+    mockRequest.mockResolvedValue(me({ requirements: [gitPending], teammates_without_github: noLogin }));
+    render(<FullStackRoadmap studentId={7} />);
+    expect(await screen.findByText('У товарища нет логина GitHub: Ali Valiyev, Vali — он не сможет сделать approve'))
+      .toBeInTheDocument();
+  } finally {
+    localStorage.removeItem('lang');
+  }
+});
+
+test('no teammate warning once git workflow is done', async () => {
+  mockRequest.mockResolvedValue(me({ requirements: [{ ...gitPending, done: true, progress: '2/2' }],
+    teammates_without_github: noLogin }));
+  render(<FullStackRoadmap />);
+  await screen.findByText('Git workflow');
+  expect(screen.queryByText(/Jamoadoshda GitHub login/)).not.toBeInTheDocument();
+});

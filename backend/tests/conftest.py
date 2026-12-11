@@ -94,7 +94,9 @@ def reset_rate_limiter():
 def no_github_repo_lookup():
     """Task submission asks GitHub whether the repo exists; tests must not reach the network
     (tests that care patch github_repo_is_missing themselves)."""
-    with patch("app.api.v1.endpoints.team_project.github_repo_is_missing", new=AsyncMock(return_value=False)):
+    with patch("app.api.v1.endpoints.team_project.github_repo_is_missing", new=AsyncMock(return_value=False)), \
+            patch("app.api.v1.endpoints.team_project.refresh_git_checks_for_team", new=AsyncMock()):
+        # finalize schedules the Full Stack git check (GitHub API); tests that care patch it themselves
         yield
 
 

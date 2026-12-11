@@ -152,6 +152,22 @@ const GitCheckPanel = ({ data, ru, request, onChecked }) => {
     );
 };
 
+// "Git workflow" needs a teammate's approve: warn about finished teams where a teammate has no GitHub login.
+const TeammatesWithoutGithub = ({ teams, ru }) => (
+    <div className="fsr-git fsr-git-warn">
+        {teams.map((t, i) => (
+            <p key={i}>
+                ⚠️ {t.project_title && <span className="fsr-muted">{t.project_title}:</span>}{' '}
+                <span>
+                    {ru
+                        ? `У товарища нет логина GitHub: ${t.names.join(', ')} — он не сможет сделать approve`
+                        : `Jamoadoshda GitHub login yo'q: ${t.names.join(', ')} — ular approve qila olmaydi`}
+                </span>
+            </p>
+        ))}
+    </div>
+);
+
 // «Kerakli kurslar»: per certificate technology, course %, verified project and the resulting level.
 const RequiredCourses = ({ courses, ru }) => (
     <div className="fsr-courses">
@@ -260,6 +276,10 @@ const FullStackRoadmap = ({ studentId = null }) => {
             {(data.required_courses || []).length > 0 && <RequiredCourses courses={data.required_courses} ru={ru} />}
 
             {!readOnly && !cert && reqs.some(r => r.key === 'capstone') && <CapstonePanel />}
+
+            {!cert && gitReq && !gitReq.locked && !gitReq.done && (data.teammates_without_github || []).length > 0 && (
+                <TeammatesWithoutGithub teams={data.teammates_without_github} ru={ru} />
+            )}
 
             {!readOnly && !cert && gitReq && !gitReq.locked && !gitReq.done && (
                 <GitCheckPanel data={data} ru={ru} request={request} onChecked={() => load().catch(() => {})} />
