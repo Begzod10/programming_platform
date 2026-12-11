@@ -1,0 +1,85 @@
+"""Re-score of finished tasks' skills under the own-file rule (dry run by default)."""
+import json
+from unittest.mock import AsyncMock
+
+from sqlalchemy import select
+
+from app.models.team_project import TeamProjectTask
+from app.services import skill_rescore
+from app.services.skill_rescore import rescore_skills, rescore_tasks
+
+SNAP = {
+    "exists": True,
+    "all_paths": ["backend/app.py", "frontend/App.jsx", "backend/tests/test_a.py", ".github/workflows/ci.yml"],
+    "files_included": ["backend/app.py", "frontend/App.jsx", "backend/tests/test_a.py"],
+    "content_text": "### frontend/App.jsx\n```\nimport React from 'react'\n```\n\n### backend/app.py\n```\nx=1\n```",
+}
+OLD = {"detected": ["react", "tests"], "confirmed": ["react", "tests"], "source": "review"}
+
+
+def test_drops_teammate_tags_with_reason():
+    out = rescore_skills(OLD, SNAP, {"files": ["backend/app.py"]}, None)
+    assert out["confirmed"] == []
+    assert out["dropped"] == {"react": "teammate_file", "tests": "teammate_file"}
+    assert out["rescore"] == "ok" and out["own_files"] == ["backend/app.py"]
+    assert out["source"] == "review"                       # old keys kept
+    out = rescore_skills({"confirmed": ["docker"]}, SNAP, {"files": ["backend/app.py"]}, None)
+    assert out["dropped"] == {"docker": "no_own_evidence"}
+
+
+def test_keeps_owned_tags():
+    out = rescore_skills(OLD, SNAP, {"files": ["frontend/App.jsx", "backend/tests/test_a.py"]}, None)
+    assert out["confirmed"] == ["react", "tests"] and out["dropped"] == {}
+
+
+def test_never_adds_tags():
+    out = rescore_skills({"confirmed": ["tests"]}, SNAP, {"files": ["frontend/App.jsx"]}, None)
+    assert "react" not in out["confirmed"]
+
+
+def test_ci_needs_own_workflow():
+    old = {"confirmed": ["ci"]}
+    assert rescore_skills(old, SNAP, {"files": ["backend/app.py"]}, None)["dropped"] == {"ci": "teammate_file"}
+    assert rescore_skills(old, SNAP, {"files": [".github/workflows/ci.yml"]}, None)["confirmed"] == ["ci"]
+
+
+def test_fetch_failure_keeps_old_tags():
+    out = rescore_skills(OLD, None, {"files": ["a.py"]}, None)
+    assert out == {**OLD, "rescore": "fetch_failed"}
+
+
+async def _team_with_task(async_client, db_session, **task):
+    from tests.fullstack_helpers import make_student, make_team
+    s = await make_student(async_client, "rs")
+    t = await make_student(async_client, "rt")
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[
+        {"student_id": s, "skills": ["react", "tests"], "files": ["backend/app.py"]}])
+    row = (await db_session.execute(select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalar_one()
+    row.submission_url = "https://github.com/x/y"
+    await db_session.commit()
+    return row.id
+
+
+async def test_dry_run_writes_nothing(async_client, db_session, monkeypatch):
+    tid = await _team_with_task(async_client, db_session)
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", AsyncMock(return_value=SNAP))
+    before = (await db_session.get(TeamProjectTask, tid)).skills_json
+    rows = await rescore_tasks(db_session, apply=False, pause_s=0)
+    mine = [r for r in rows if r["task_id"] == tid][0]
+    assert mine["after"] == [] and set(mine["dropped"]) == {"react", "tests"}
+    db_session.expire_all()
+    assert (await db_session.get(TeamProjectTask, tid)).skills_json == before
+
+
+async def test_apply_writes_and_failed_fetch_keeps(async_client, db_session, monkeypatch):
+    tid = await _team_with_task(async_client, db_session)
+    fetch = AsyncMock(return_value=SNAP)
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", fetch)
+    await rescore_tasks(db_session, apply=True, pause_s=0)
+    db_session.expire_all()
+    saved = json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)
+    assert saved["confirmed"] == [] and saved["rescore"] == "ok"
+    fetch.side_effect = RuntimeError("boom")
+    await rescore_tasks(db_session, apply=True, pause_s=0)
+    db_session.expire_all()
+    assert json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)["rescore"] == "fetch_failed"
