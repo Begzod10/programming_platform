@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import List, Literal, Optional, Dict
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.user import StudentLevel
 
@@ -51,6 +51,24 @@ class SkillProfile(BaseModel):
 
 # ── Team Projects API shapes ───────────────────────────────────────────────
 
+class TeamProjectSpec(BaseModel):
+    """The technologies a teacher ticked for a teacher-written project. "auto" = the platform picks
+    (the same rotation as auto-formed teams), "none" = leave it out. See team_project_custom.py."""
+    frontend: Literal["auto", "vanilla", "react_ts"] = "auto"
+    backend: Literal["auto", "flask", "django", "fastapi", "express", "aiogram"] = "auto"
+    css: Literal["auto", "none", "css_tailwind", "css_bootstrap", "css_sass"] = "auto"
+    ai: bool = False
+    userbot: Literal["auto", "none", "userbot_telethon", "userbot_pyrogram"] = "auto"
+    docker_ci: bool = False
+    tests: bool = False
+
+    @model_validator(mode="after")
+    def _react_needs_a_js_or_fastapi_backend(self):
+        if self.frontend == "react_ts" and self.backend in ("flask", "django"):
+            raise ValueError("React + TypeScript faqat FastAPI yoki Express bilan ishlaydi")
+        return self
+
+
 class TeamProjectCreate(BaseModel):
     group_id: int
     course_id: Optional[int] = None
@@ -64,6 +82,34 @@ class TeamProjectCreate(BaseModel):
     # team; every id here must belong to one of the teacher's own groups
     # or flows (validated in create_team_project), not just this one.
     student_ids: List[int] = Field(min_length=2)
+    # Teacher-written project (the new form): the picked students are ONE team, the teacher writes the
+    # title and what it must contain and ticks the technologies. Without `spec` the old auto-formation
+    # (team_size, rotated themes and stacks) runs unchanged.
+    spec: Optional[TeamProjectSpec] = None
+    title: Optional[str] = Field(default=None, max_length=300)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    lead_student_id: Optional[int] = None
+
+    @model_validator(mode="after")
+    def _spec_needs_title_and_description(self):
+        if self.spec is not None and not ((self.title or "").strip() and (self.description or "").strip()):
+            raise ValueError("Loyiha nomi va tavsifi kerak")
+        return self
+
+
+class CandidateCourse(BaseModel):
+    course_id: int
+    title: str
+    percent: int
+    last_at: Optional[datetime] = None
+
+
+class CandidateRead(BaseModel):
+    """A student in the teacher's team picker: finished courses, the current one, per-area ratios."""
+    student_id: int
+    finished: List[CandidateCourse] = []
+    current: Optional[CandidateCourse] = None
+    areas: Dict[str, float] = {}
 
 
 class TeacherReviewBody(BaseModel):

@@ -130,6 +130,10 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
         able_ai = [i for i in range(n) if any((members[i].get("area_levels") or {}).get(a) == "Advanced"
                                                for a in ai.get("areas") or [])
                    and not (_ext(ai["file"]) == ".py" and _python_blocked(members[i], members))]
+        if not able_ai and ai.get("forced"):
+            # The teacher ticked AI and nobody is Advanced: whoever can write that backend file.
+            able_ai = [i for i in range(n) if any(_has_area(members[i], a) for a in ai.get("areas") or [])
+                       and _area_for(members[i], [ai["file"]], members, preferred) is not None]
         if not able_ai:
             raise AssignmentImpossible("nobody at Advanced can own the AI piece")
         ai_owner = min(able_ai, key=lambda i: (i == owner, weight[i], i))
@@ -142,6 +146,9 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     if ub:
         able_ub = [i for i in range(n) if _has_area(members[i], ub["area"])
                    and _area_for(members[i], held[i] + [ub["file"]], members, preferred) is not None]
+        if not able_ub and ub.get("forced"):
+            # The teacher chose the library and nobody studied it: whoever can write the bot's Python.
+            able_ub = [i for i in range(n) if _area_for(members[i], held[i] + [ub["file"]], members, preferred) is not None]
         if not able_ub:
             raise AssignmentImpossible("nobody who studied the userbot library can own the userbot piece")
         ub_owner = min(able_ub, key=lambda i: (i == owner, weight[i], i))

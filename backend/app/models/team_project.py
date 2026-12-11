@@ -99,6 +99,9 @@ class TeamProject(Base):
     )
     team_size: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
     deadline_days: Mapped[int] = mapped_column(Integer, default=14, nullable=False)
+    # Teacher-written project: the ticked technologies (schemas.team_project.TeamProjectSpec as JSON).
+    # NULL for auto-formed projects. The planner reads it on every (re)generation.
+    spec_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Whole-project lifecycle gates — genuinely project-wide: the scheduler
     # activates every team of a project together once auto_activate_at

@@ -30,10 +30,10 @@ from app.schemas.team_project import (
     TeamProjectCreate, TeamProjectRead, TeamRead, TaskRead, MemberRead,
     MyTeamProjectRead, TaskSubmitBody, ReassignBody, FinalizeBody, PeerRatingItem,
     PeerRatingRead, MyPeerRatingRead, TeamEventRead, ManualPlanBody,
-    TeacherReviewBody, ExtendDeadlineBody, HistoryProjectRead, HistoryTeamRow,
+    TeacherReviewBody, ExtendDeadlineBody, HistoryProjectRead, HistoryTeamRow, CandidateRead,
 )
 from app.services.team_project_archive import is_past
-from app.services.team_project_service import create_team_project
+from app.services.team_project_service import create_custom_team_project, create_team_project
 from app.services.team_project_planner import generate_plan_for_team, validate_plan, MAX_GENERATION_ATTEMPTS
 from app.services.team_project_task_review import review_is_running, review_state, review_task_submission
 from app.services.team_project_constants import THEMES_BY_KEY, TECH_STACKS_BY_KEY
@@ -411,10 +411,17 @@ async def create_assignment(
             status_code=400,
             detail=f"Muddat juda qisqa: kamida {MIN_DAYS} kun bo'lishi kerak (vazifalar 6–20 soat, birlashtirish uchun ham vaqt kerak)",
         )
-    tp = await create_team_project(
-        db, group_id=body.group_id, course_id=body.course_id, teacher_id=teacher.id,
-        team_size=body.team_size, deadline_days=body.deadline_days, student_ids=body.student_ids,
-    )
+    if body.spec is not None:
+        tp = await create_custom_team_project(
+            db, group_id=body.group_id, course_id=body.course_id, teacher_id=teacher.id,
+            deadline_days=body.deadline_days, student_ids=body.student_ids, title=body.title.strip(),
+            description=body.description.strip(), spec=body.spec, lead_student_id=body.lead_student_id,
+        )
+    else:
+        tp = await create_team_project(
+            db, group_id=body.group_id, course_id=body.course_id, teacher_id=teacher.id,
+            team_size=body.team_size, deadline_days=body.deadline_days, student_ids=body.student_ids,
+        )
     tp = await _fetch_team_project(db, tp.id)
     read = _team_project_read(tp)
     recommended = recommended_days(TYPICAL_CRITICAL_PATH_HOURS)
@@ -424,6 +431,22 @@ async def create_assignment(
             f"oxirida birlashtirish uchun vaqt kerak. Siz {body.deadline_days} kun tanladingiz."
         )
     return read
+
+
+# ── Teacher: who to pick (course info for the team picker) ─────────────────
+@router.get("/candidates", response_model=list[CandidateRead])
+async def list_candidates(
+        db: AsyncSession = Depends(get_db),
+        teacher: Student = Depends(get_current_teacher),
+):
+    """Every student the teacher can put on a team (their groups and flows), with finished courses and
+    the current course — one request for the whole picker, grouped queries (no N+1)."""
+    from app.services.team_project_candidates import course_progress_by_student
+    from app.services.teacher_students import teacher_student_ids_subquery
+    reachable = teacher_student_ids_subquery(teacher.id)
+    ids = sorted(set((await db.execute(select(reachable.c.student_id))).scalars().all()))
+    progress = await course_progress_by_student(db, ids)
+    return [CandidateRead(student_id=sid, **progress[sid]) for sid in ids]
 
 
 # ── Teacher: list ────────────────────────────────────────────────────────────
