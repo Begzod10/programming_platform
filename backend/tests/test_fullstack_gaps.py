@@ -76,7 +76,7 @@ async def test_attach_wants_sets_sorted_wants_and_docker_ci_done(monkeypatch, db
 
     monkeypatch.setattr(fullstack_gaps, "member_wants", fake)
     members = [{"student_id": 1}, {"student_id": 2}, {"student_id": 3}]
-    await _attach_wants(db_session, members)
+    await _attach_wants(db_session, members, {"kind": "web"})
     assert members[0]["wants"] == ["docker_ci", "tests"] and members[0]["docker_ci_done"] is False
     assert members[1]["wants"] == ["tests"] and members[1]["docker_ci_done"] is True
     assert members[2]["wants"] == [] and members[2]["docker_ci_done"] is True   # nothing missing
@@ -92,7 +92,7 @@ async def test_attach_wants_failure_steers_nothing(monkeypatch, db_session):
 
     monkeypatch.setattr(fullstack_gaps, "member_wants", boom)
     members = [{"student_id": 1}, {"student_id": 2}]
-    await _attach_wants(db_session, members)
+    await _attach_wants(db_session, members, {"kind": "web"})
     assert all(m["wants"] == [] and m["docker_ci_done"] is False for m in members)
 
 
@@ -174,3 +174,68 @@ async def test_plan_generation_survives_a_gaps_lookup_failure(async_client, db_s
         await generate_plan_for_team(db_session, team.id)
     tasks = (await db_session.execute(select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalars().all()
     assert len(tasks) == 2
+
+
+# --- final review fixes: per-member fail-safe (M1), no lookup for bots / no blueprint (M2) -----------------
+
+def _summary(sid):
+    return {"student_id": sid, "full_name": f"S{sid}", "level": "Advanced", "is_lead": False, "summary": "",
+            "area_levels": {"django": "Advanced"}, "has_python": True}
+
+
+async def test_one_failing_member_does_not_wipe_the_others_wants(db_session, caplog):
+    from app.services import fullstack_gaps
+    from app.services.team_project_planner import _attach_wants
+
+    async def flaky(db, sids):
+        if 2 in sids:
+            raise RuntimeError("boom for 2")
+        return {sid: {"backend", "docker_ci"} if sid == 1 else {"frontend"} for sid in sids}
+
+    members = [_summary(1), _summary(2), _summary(3)]
+    with patch.object(fullstack_gaps, "member_wants", new=flaky), caplog.at_level("WARNING"):
+        await _attach_wants(db_session, members, {"kind": "web"})
+    assert [m["wants"] for m in members] == [["backend", "docker_ci"], [], ["frontend"]]
+    assert [m["docker_ci_done"] for m in members] == [False, False, True]
+    assert any("student=2" in r.getMessage() for r in caplog.records)
+
+
+async def test_no_gap_lookup_for_a_bot_team_or_without_a_blueprint(db_session):
+    from app.services import fullstack_gaps
+    from app.services.team_project_planner import _attach_wants, _build_plan_prompt
+    calls = []
+
+    async def spy(db, sids):
+        calls.append(sids)
+        return {sid: {"backend", "docker_ci"} for sid in sids}
+
+    for bp in ({"kind": "bot"}, None):
+        members = [_summary(1), _summary(2)]
+        with patch.object(fullstack_gaps, "member_wants", new=spy):
+            await _attach_wants(db_session, members, bp)
+        assert [(m["wants"], m["docker_ci_done"]) for m in members] == [([], False), ([], False)]
+        assert "Kerak" not in _build_plan_prompt("t", {"label": "aiogram", "frontend": "", "backend": "aiogram"},
+                                                 members)
+    assert calls == []
+
+
+async def test_no_gap_lookup_when_a_plan_already_exists(async_client, db_session):
+    from app.services import fullstack_gaps
+    from app.services.team_project_planner import generate_plan_for_team
+    team, ids = await _teacher_form_team(async_client, db_session, "gapx")
+    db_session.add(TeamProjectTask(
+        team_id=team.id, assigned_student_id=ids[0], order=0, title="old", title_ru="старая", description="D",
+        description_ru="О", required_level="Advanced", interface_contract_json="{}", acceptance_criteria_json="[]",
+        depends_on_json="[]", estimated_hours=4))
+    await db_session.commit()
+    calls = []
+
+    async def spy(db, sids):
+        calls.append(sids)
+        return {}
+
+    with patch("app.services.team_project_planner.call_chain", new=_fake_ai([])), \
+            patch("app.services.team_project_skills.build_skill_levels", new=_full_skills), \
+            patch.object(fullstack_gaps, "member_wants", new=spy):
+        await generate_plan_for_team(db_session, team.id)
+    assert calls == []
