@@ -148,10 +148,12 @@ async def test_calculate_and_update_rankings_ranks_are_dense_and_ordered(
     # their own students, and dense-ness is a property of the whole ranked
     # population, not a subset. This also makes the assertion robust to
     # test execution order.
+    # Same population calculate_and_update_rankings() ranks: demo students are
+    # never ranked (their rank stays 0), so they are left out here too.
     result = await db_session.execute(
         select(Ranking.student_id, Ranking.total_points, Ranking.global_rank)
         .join(Student, Student.id == Ranking.student_id)
-        .where(Student.is_active == True, Student.role == UserRole.student)
+        .where(Student.is_active == True, Student.role == UserRole.student, Student.is_demo.is_(False))
     )
     all_rows = {r.student_id: (r.total_points, r.global_rank) for r in result.all()}
 
