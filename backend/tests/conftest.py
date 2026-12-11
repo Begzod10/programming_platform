@@ -15,11 +15,25 @@ Boot order (critical):
 
 import asyncio
 import os
+import tempfile
 import uuid
 
 # ── 1. Override env vars BEFORE any app import ───────────────────────────────
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///./test.db"
+# Each pytest-xdist worker ("gw0", "gw1", ...) gets its own SQLite file and its
+# own uploads folder, so parallel workers never share a database or a file.
+# A plain `pytest` run (no xdist) is the worker "main".
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "main")
+_TEST_DB = f"test_{_WORKER}.db"
+# Start every run from an empty database (as CI does): rows left by an earlier
+# local run collide with tests that use fixed ids/usernames.
+for _leftover in (_TEST_DB, f"{_TEST_DB}-journal", f"{_TEST_DB}-wal", f"{_TEST_DB}-shm"):
+    if os.path.exists(_leftover):
+        os.remove(_leftover)
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///./{_TEST_DB}"
 os.environ["SECRET_KEY"] = "test-secret-key-minimum-32-characters-xxx"
+os.environ["UPLOAD_DIR"] = os.path.join(
+    tempfile.mkdtemp(prefix="pp-tests-"), f"test-uploads-{_WORKER}"
+)
 
 # ── 2. App imports (engine/session already use SQLite from the env var) ───────
 import pytest
@@ -34,6 +48,11 @@ from app.db import base as _all_models  # noqa: F401
 from app.db.base_class import Base
 from app.db.database import engine as _app_engine, AsyncSessionLocal
 from app.main import app
+from app.core import security as _security
+
+# Minimum bcrypt cost: at the prod cost (12) password hashing was ~87% of the
+# suite's run time (every register/login hashes or checks one password).
+_security.BCRYPT_ROUNDS = 4
 
 
 # ── 3. Create tables once per session (sync, avoids loop-scope issues) ────────

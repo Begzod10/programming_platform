@@ -13,6 +13,9 @@ from app.utils.datetime_utils import utcnow
 
 ALGORITHM = "HS256"
 
+# bcrypt cost factor. The test suite lowers it to 4 (see tests/conftest.py).
+BCRYPT_ROUNDS = 12
+
 # OAuth2 scheme
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
@@ -20,7 +23,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 def get_password_hash(password: str) -> str:
     """Parolni hash qilish"""
     password_bytes = password.encode('utf-8')[:72]
-    salt = _bcrypt.gensalt()
+    salt = _bcrypt.gensalt(rounds=BCRYPT_ROUNDS)
     hashed = _bcrypt.hashpw(password_bytes, salt)
     return hashed.decode('utf-8')
 
