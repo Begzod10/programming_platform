@@ -91,6 +91,12 @@ def evidence_lines(evidence: list, lang: str = "uz", limit: int = 8) -> list[str
     for req in evidence or []:
         if not isinstance(req, dict):
             continue
+        if req.get("key") == "capstone":   # the solo capstone: its name and live link, always the first line
+            cap = next((e for e in req.get("evidence") or [] if isinstance(e, dict)), None)
+            if cap and cap.get("project_title"):
+                link = (cap.get("live_url") or cap.get("github_url") or "").replace("https://", "")
+                lines.insert(0, f"Capstone: {cap['project_title']}" + (f" — {link}" if link else ""))
+            continue
         title = (req.get("title_ru") if lang == "ru" else None) or req.get("title_uz") or req.get("key") or ""
         projects = []
         for ev in req.get("evidence") or []:

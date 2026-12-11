@@ -19,6 +19,7 @@ from app.models.team_project import (
     TaskStatus, TeamProjectPeerRating, TeamProjectTask, TeamProjectTeam, TeamStatus,
 )
 from app.services.achievement_service import check_course_completion
+from app.services.fullstack_capstone import check_capstone
 from app.services.skill_signals import confirmed_skills
 from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_title
 
@@ -371,9 +372,13 @@ REQUIREMENTS: list[Requirement] = [
     Requirement("react_ts", "React + TypeScript: 2 ta loyiha", "React + TypeScript: 2 проекта", False, _check_react_ts),
     Requirement("ai", "AI: OpenAI, Groq, Gemini va Anthropic (kalit repoda emas)",
                 "AI: OpenAI, Groq, Gemini и Anthropic (ключ не в репозитории)", False, _all_skills_check(AI_PROVIDERS)),
+    Requirement("capstone", "Shaxsiy capstone: to'liq ilova (85+, jonli)",
+                "Личный capstone: полное приложение (85+, онлайн)", False, check_capstone),
     Requirement("userbot_telethon", "Telegram userbot (Telethon) — himoyada", "Telegram userbot (Telethon) — на защите",
                 False, None, teacher_check=True),
     Requirement("userbot_pyrogram", "Telegram userbot (Pyrogram) — himoyada", "Telegram userbot (Pyrogram) — на защите",
+                False, None, teacher_check=True),
+    Requirement("capstone_live", "Capstone himoyada jonli ko'rsatildi", "Capstone показан вживую на защите",
                 False, None, teacher_check=True),
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
