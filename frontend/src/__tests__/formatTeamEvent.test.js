@@ -61,4 +61,9 @@ describe('formatTeamEvent', () => {
     expect(formatTeamEvent({ event_type: 'task_edited', payload: { task_id: 64 } }))
       .toEqual({ label: 'Vazifa tahrirlandi', detail: 'Vazifa #64' });
   });
+
+  test('the teacher closing the team is labelled', () => {
+    expect(formatTeamEvent({ event_type: 'team_closed', payload: {} }))
+      .toEqual({ label: "O'qituvchi jamoani yopdi", detail: '' });
+  });
 });

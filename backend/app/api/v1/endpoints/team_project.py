@@ -133,6 +133,7 @@ def _team_read(team: TeamProjectTeam) -> TeamRead:
         project_title=team.project_title, project_description=team.project_description,
         lead_student_id=team.lead_student_id, final_project_id=team.final_project_id,
         generation_attempts=team.generation_attempts,
+        closed_at=team.closed_at,
         shared_contract=_shared_contract(team),
         unmet_lessons=_unmet_lessons(team),
         members=[
@@ -165,6 +166,7 @@ def _redact_team_read_for_other_student(team: TeamProjectTeam) -> TeamRead:
         project_title=team.project_title, project_description=team.project_description,
         lead_student_id=team.lead_student_id, final_project_id=team.final_project_id,
         generation_attempts=team.generation_attempts,
+        closed_at=team.closed_at,
         members=[
             MemberRead(
                 student_id=m.student_id,
@@ -886,6 +888,7 @@ async def upload_task_zip(
         select(TeamProjectTeam).where(TeamProjectTeam.id == team_id)
     )).scalar_one()
     _guard_team_not_finalized(team)
+    _guard_team_not_closed(team)
     if task.status == TaskStatus.approved:
         raise HTTPException(status_code=400, detail="Bu vazifa allaqachon tasdiqlangan")
     if review_is_running(task):
@@ -966,6 +969,7 @@ async def submit_task(
         select(TeamProjectTeam).where(TeamProjectTeam.id == team_id)
     )).scalar_one()
     _guard_team_not_finalized(team)
+    _guard_team_not_closed(team)
     if task.status == TaskStatus.approved:
         raise HTTPException(status_code=400, detail="Bu vazifa allaqachon tasdiqlangan")
     if review_is_running(task):
@@ -1204,6 +1208,44 @@ async def extend_team_deadline(
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)
     return {"extended_tasks": len(tasks), "deadline_at": new_deadline.isoformat()}
+
+
+TEAM_CLOSED_DETAIL = "Jamoa yopilgan / Команда закрыта"
+
+
+def _guard_team_not_closed(team: TeamProjectTeam) -> None:
+    """Once the teacher closed the team («Jamoani yopish»), its record is frozen: the approved tasks
+    count toward the certificate and nothing more may be submitted or finalized. A passed deadline
+    never blocks — only closed_at does."""
+    if team.closed_at is not None:
+        raise HTTPException(status_code=409, detail=TEAM_CLOSED_DETAIL)
+
+
+# ── Teacher: close the team («Jamoani yopish») ───────────────────────────────
+@router.post("/teams/{team_id}/close", response_model=TeamRead)
+async def close_team(
+        team_id: int,
+        db: AsyncSession = Depends(get_db),
+        teacher: Student = Depends(get_current_teacher),
+):
+    """Ends the team early: its approved tasks now count toward the Full Stack certificate (see
+    fullstack_certificate), and task submit / finalize answer 409 from here on."""
+    team = await _load_owned_team(db, team_id, teacher)
+    if team.status in (TeamStatus.submitted, TeamStatus.reviewed):
+        raise HTTPException(status_code=409, detail="Jamoa allaqachon yakunlangan / Команда уже завершена")
+    _guard_team_not_closed(team)
+
+    team.closed_at = utcnow()
+    db.add(TeamProjectEvent(
+        team_project_id=team.team_project_id, team_id=team_id,
+        actor_student_id=teacher.id, event_type="team_closed",
+        payload_json=json.dumps({}),
+    ))
+    await db.commit()
+    await broadcast_team(db, team_id)
+    await broadcast_project(db, team.team_project_id)
+    tp = await _fetch_team_project(db, team.team_project_id)
+    return _team_read(next(t for t in tp.teams if t.id == team_id))
 
 
 # ── Teacher: delete a task ───────────────────────────────────────────────────
@@ -1496,6 +1538,7 @@ async def finalize_team(
         raise HTTPException(status_code=404, detail="Jamoa topilmadi")
     if team.lead_student_id != student.id:
         raise HTTPException(status_code=403, detail="Faqat jamoa integratori yakunlashi mumkin")
+    _guard_team_not_closed(team)
     # Without this, calling finalize twice (double-click, retry after a slow
     # response) creates a second Project row and silently overwrites
     # final_project_id — found while reviewing this endpoint, not reported.

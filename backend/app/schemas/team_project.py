@@ -173,6 +173,8 @@ class TeamRead(BaseModel):
     lead_student_id: Optional[int] = None
     final_project_id: Optional[int] = None
     generation_attempts: int = 0
+    # Set when the teacher closed the team («Jamoani yopish»): submit/finalize are blocked from then on.
+    closed_at: Optional[datetime] = None
     # The fixed API contract the team's pieces are built against (None for older teams).
     shared_contract: Optional[dict] = None
     # Lessons the team had not studied when the project was assigned (see blueprint `requires`).

@@ -432,6 +432,22 @@ const TeacherTeamProjectDetail = () => {
         }
     };
 
+    // «Jamoani yopish»: the team's approved tasks count toward the certificate; nothing more can be
+    // submitted or finalized (the backend answers 409 from then on).
+    const closeTeam = async (teamId) => {
+        const ru = lang === 'ru';
+        if (!window.confirm(ru
+            ? 'Закрыть команду? Одобренные задачи засчитаются в сертификат, остальные сдать будет нельзя.'
+            : 'Jamoa yopilsinmi? Tasdiqlangan vazifalar sertifikatga hisoblanadi, qolganlari topshirilmaydi.')) return;
+        setDeleteError('');
+        try {
+            await request(`${API_URL}v1/team-projects/teams/${teamId}/close`, 'POST', null, headers());
+            await reload();
+        } catch (e) {
+            setDeleteError(extractErrorMessage(e) || (ru ? 'Не удалось закрыть команду' : "Jamoani yopib bo'lmadi"));
+        }
+    };
+
     const deleteTask = async (teamId, taskId) => {
         if (!window.confirm("Bu vazifani o'chirishni tasdiqlaysizmi?")) return;
         setDeleteError('');
@@ -585,6 +601,16 @@ const TeacherTeamProjectDetail = () => {
                             <button className="ttd-btn ttd-btn--outline" onClick={() => extendDeadline(team.id)}>
                                 Muddatni uzaytirish
                             </button>
+                        )}
+                        {!team.closed_at && team.status !== 'submitted' && team.status !== 'reviewed' && (
+                            <button className="ttd-btn ttd-btn--outline" onClick={() => closeTeam(team.id)}>
+                                {lang === 'ru' ? 'Закрыть команду' : 'Jamoani yopish'}
+                            </button>
+                        )}
+                        {team.closed_at && (
+                            <span className="ttp-muted">
+                                {lang === 'ru' ? 'Закрыта' : 'Yopilgan'}: {fmtDate(team.closed_at)}
+                            </span>
                         )}
                         {team.tasks.length > 0 && (
                             <button className="ttd-btn ttd-btn--danger ttd-toolbar-end" onClick={() => deleteAllTasks(team.id)}>
