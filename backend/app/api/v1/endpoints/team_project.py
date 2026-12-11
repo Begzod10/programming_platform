@@ -1427,6 +1427,14 @@ async def reassign_task(
         team_id=team_id, actor_student_id=teacher.id, event_type="task_reassigned",
         payload_json=json.dumps({"task_id": task_id, "to_student_id": body.student_id}),
     ))
+    if task.assigned_student_id != body.student_id and task.interface_contract_json:
+        # the planner's `why` explains why the previous assignee got this piece; it is wrong for the new one
+        try:
+            contract = json.loads(task.interface_contract_json)
+        except ValueError:
+            contract = None
+        if isinstance(contract, dict) and contract.pop("why", None) is not None:
+            task.interface_contract_json = json.dumps(contract, ensure_ascii=False)
     task.assigned_student_id = body.student_id
     task.status = TaskStatus.assigned
     task.submission_url = None

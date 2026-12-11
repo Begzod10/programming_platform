@@ -225,6 +225,9 @@ def _clean_criteria_results(value) -> list:
 def _build_task_review_prompt(task: TeamProjectTask, code_block: str) -> str:
     criteria = json.loads(task.acceptance_criteria_json or "[]")
     contract = json.loads(task.interface_contract_json or "{}")
+    if isinstance(contract, dict):
+        # the planner's `why` (what the member still needs for the certificate) is a note, not the interface
+        contract = {k: v for k, v in contract.items() if k != "why"}
     criteria_block = "\n".join(f"- {c}" for c in criteria) or "- (ko'rsatilmagan)"
     return f"""Sen dasturlash o'qituvchisisiz. Jamoaviy loyihaning bitta bo'lagini tekshiryapsiz.
 PASTDAGI ASL KOD asosida baholang — faqat tavsif yoki interfeys metadatasi bo'yicha emas.
