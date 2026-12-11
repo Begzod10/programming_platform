@@ -510,8 +510,7 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     try:
         if blueprint:
             # Docker + CI goes to a member who has not had it confirmed yet (see docker_ci_owner_index).
-            from app.services.fullstack_certificate import docker_ci_done_by_student
-            done = await docker_ci_done_by_student(db, [m["student_id"] for m in members_summary])
+            done = await _docker_ci_done_safely(db, [m["student_id"] for m in members_summary])
             for m in members_summary:
                 m["docker_ci_done"] = m["student_id"] in done
             augment_plan(plan, members_summary, blueprint)
@@ -581,6 +580,16 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     from app.api.v1.endpoints.team_project import broadcast_team, broadcast_project
     await broadcast_team(db, team_id)
     await broadcast_project(db, team_project_id)
+
+
+async def _docker_ci_done_safely(db: AsyncSession, student_ids: list[int]) -> set[int]:
+    """Who already has Docker + CI confirmed; a failure here must not fail plan generation (-> nobody)."""
+    from app.services.fullstack_certificate import docker_ci_done_by_student
+    try:
+        return await docker_ci_done_by_student(db, student_ids)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[team-planner] docker_ci_done lookup failed: %s", e)
+        return set()
 
 
 def _task_skill_area(task: dict) -> Optional[str]:
@@ -788,6 +797,10 @@ _MIGRATION_CRITERIA = (
     "Схема базы создаётся миграциями (Django migrations / Alembic / Flask-Migrate), файлы миграций есть в репозитории",
 )
 _MODEL_FILES = ("models.py",)
+_EXPRESS_MIGRATION_CRITERIA = (
+    "Baza sxemasi migratsiyalar bilan yaratiladi (knex yoki sequelize migratsiyalari, backend/migrations/ papkasida)",
+    "Схема базы создаётся миграциями (миграции knex или sequelize в папке backend/migrations/)",
+)
 def ai_rule(blueprint: dict) -> str:
     ai = blueprint["ai"]
     label = ai.get("provider_label") or "Groq / Gemini / OpenAI"
@@ -972,8 +985,11 @@ def _augment_fullstack(task: dict, files: list[str], is_docker_owner: bool, blue
         _own(task, test_files_for(blueprint, files))
         add(task, *_tests_criteria(blueprint))
         if advanced:
-            _own(task, migration_files_for(blueprint, files))
-            if not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
+            migrations = migration_files_for(blueprint, files)
+            _own(task, migrations)
+            if migrations and blueprint.get("backend_family") == "express":
+                add(task, *_EXPRESS_MIGRATION_CRITERIA)
+            elif not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
                 add(task, *_MIGRATION_CRITERIA)
 
 
@@ -987,8 +1003,10 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
     owner_member = skeleton_owner_index(members_summary, blueprint)
     docker_member = docker_ci_owner_index(tasks, members_summary, blueprint)
     member_tasks = [t for t in tasks if isinstance(t, dict) and t.get("assign_to_member_index") == docker_member]
-    docker_task = next((t for t in member_tasks if t.get("required_level") == "Advanced"),
-                       member_tasks[0] if member_tasks else None)
+    advanced_tasks = [t for t in member_tasks if t.get("required_level") == "Advanced"]
+    backend_tasks = [t for t in advanced_tasks if any(
+        isinstance(f, str) and _is_code_file(f, blueprint) for f in (t.get("interface_contract") or {}).get("files") or [])]
+    docker_task = (backend_tasks or advanced_tasks or member_tasks or [None])[0]
 
     def add(task: dict, uz: str, ru: str) -> None:
         crit = task.setdefault("acceptance_criteria", [])

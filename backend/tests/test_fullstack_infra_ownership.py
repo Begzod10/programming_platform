@@ -180,3 +180,29 @@ async def test_docker_ci_done_by_student_reads_the_requirement_check(monkeypatch
 
     monkeypatch.setattr(fc, "_qualifying", fake_qualifying)
     assert await fc.docker_ci_done_by_student(None, [1, 2, 3]) == {1}
+
+
+def test_docker_ci_lands_on_the_members_backend_task():
+    bp, members, plan = _two_backend_plan("fastapi", lead_done=True)
+    front = task(1, "Advanced", "javascript", ["frontend/js/extra.js"])
+    plan["tasks"].insert(1, front)                  # member 1: frontend Advanced task first, backend second
+    augment_plan(plan, members, bp)
+    backend = plan["tasks"][2]
+    assert all(f in _files(backend) for f in INFRA_DOCKER_CI)
+    assert not any(f in _files(front) for f in INFRA_DOCKER_CI)
+
+
+def test_test_files_fall_back_to_a_skeleton_code_file():
+    bp = get_blueprint("booking", "flask")
+    assert test_files_for(bp, ["README.md", "backend/app.py"]) == ["backend/tests/test_app*.py"]
+
+
+async def test_plan_generation_survives_a_docker_ci_lookup_failure(monkeypatch):
+    from app.services import fullstack_certificate as fc
+    from app.services.team_project_planner import _docker_ci_done_safely
+
+    async def boom(db, ids):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(fc, "docker_ci_done_by_student", boom)
+    assert await _docker_ci_done_safely(None, [1, 2]) == set()

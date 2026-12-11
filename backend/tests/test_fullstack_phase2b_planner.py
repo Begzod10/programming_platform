@@ -50,7 +50,7 @@ def test_intermediate_skeleton_owner_is_not_asked_for_docker():
     assert any("README" in c for c in lead["acceptance_criteria"])     # the old criterion stays
 
 
-def test_express_backend_asks_for_jest_and_no_migration_without_a_models_file():
+def test_express_backend_asks_for_jest_and_knex_or_sequelize_migrations():
     from app.services.team_project_blueprints import get_blueprint
     bp = get_blueprint("booking", "express")
     team = [member(0, lead=True, javascript="Advanced", node="Advanced")] + MEMBERS[1:]
@@ -59,7 +59,8 @@ def test_express_backend_asks_for_jest_and_no_migration_without_a_models_file():
     augment_plan(plan, team, bp)
     text = _crit(plan["tasks"][0])
     assert "Jest" in text and "pytest" not in text
-    assert "migratsiya" not in text.lower()
+    assert "knex yoki sequelize" in text and "Flask-Migrate" not in text
+    assert "backend/migrations/*.js" in plan["tasks"][0]["interface_contract"]["files"]
 
 
 def test_bot_skeleton_gets_docker_and_ci_but_no_openapi():
