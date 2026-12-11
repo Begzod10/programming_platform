@@ -286,7 +286,8 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
             able = [i for i in able if i != ai_owner] or able   # keep the AI owner's task a backend task
         if not able:
             raise AssignmentImpossible(f"nobody can take {unit[1]}")
-        give(min(able, key=lambda i: (-want_score(members[i], unit[1], blueprint), weight[i], -LEVELS.get(_level_in(members[i], _area_for(
+        # workload first; a wanted piece only breaks ties between equally loaded members
+        give(min(able, key=lambda i: (weight[i], -want_score(members[i], unit[1], blueprint), -LEVELS.get(_level_in(members[i], _area_for(
             members[i], held[i] + [unit[1]], members, preferred)), 0), i)), unit)
 
     # Endpoints: bots tie flows to handler files by name; web teams share them among the backend holders.

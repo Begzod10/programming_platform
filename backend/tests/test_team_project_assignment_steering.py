@@ -42,14 +42,43 @@ def test_the_member_who_needs_django_gets_the_backend_and_the_one_who_needs_fron
     b = _fullstack(2, wants=["frontend"])
     tasks = assign_blueprint(bp, [lead, a, b])
     assert validate_plan(with_text(tasks), [lead, a, b], require_level_match=True, blueprint=bp) == []
-    assert all(f.startswith("backend/") for f in _files(tasks[1]))
-    assert set(bp["files"]["backend"]) <= set(_files(tasks[1]))
+    # pass 2 balances workload first, so A may also get frontend leftovers; the backend still lands on A, not B
+    assert any(f.startswith("backend/") for f in _files(tasks[1]))
     assert all(f.startswith("frontend/") for f in _files(tasks[2]))
     # swapped wants -> swapped pieces
     a2, b2 = _fullstack(1, wants=["frontend"]), _fullstack(2, wants=["family:django"])
     swapped = assign_blueprint(bp, [lead, a2, b2])
-    assert set(bp["files"]["backend"]) <= set(_files(swapped[2]))
+    assert any(f.startswith("backend/") for f in _files(swapped[2]))
     assert all(f.startswith("frontend/") for f in _files(swapped[1]))
+
+
+def _spread(tasks, skip):
+    counts = [len(_files(t)) for t in tasks if t["assign_to_member_index"] != skip]
+    return max(counts) - min(counts)
+
+
+def test_one_member_wanting_backend_gets_backend_without_unbalancing_the_team():
+    """Pass 2 keeps workload first: wants only break ties, so one keen member does not take every leftover
+    backend unit (fastapi: 4 backend units, 3 backend-capable members + a markup-only member)."""
+    from app.services.team_project_planner import skeleton_owner_index
+    bp = get_blueprint("booking", "fastapi")
+
+    def team(keen_wants):
+        ms = [_fullstack(i, wants=keen_wants if i == 2 else [], fastapi="Advanced") for i in range(3)]
+        weak = member(3, html_css="Intermediate")
+        weak["wants"] = []
+        return ms + [weak]
+
+    plain, keen = team([]), team(["backend", "family:fastapi"])
+    owner = skeleton_owner_index(keen, bp)
+    base, steered = assign_blueprint(bp, plain), assign_blueprint(bp, keen)
+    backend = set(bp["files"]["backend"])
+    keen_backend = [f for f in _files(steered[2]) if f in backend]
+    assert keen_backend                                                     # steering still works
+    assert len(keen_backend) <= 2                                           # but not every leftover backend unit
+    assert any(f in backend for f in _files(steered[1]))
+    assert _spread(steered, owner) <= _spread(base, owner)
+    assert validate_plan(with_text(steered), keen, require_level_match=True, blueprint=bp) == []
 
 
 def test_why_names_what_the_member_still_needs():
