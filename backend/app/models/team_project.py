@@ -172,6 +172,9 @@ class TeamProjectTeam(Base):
     )
     integration_unlocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The teacher closed the team early («Jamoani yopish»): approved tasks count for the certificate,
+    # and submit / finalize are refused.
+    closed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Randomly assigned per-team at formation time (team_project_service.
     # create_team_project) — each team gets its own independent theme/stack

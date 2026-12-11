@@ -257,6 +257,8 @@ async def _reconcile_indexes(conn) -> None:
         # 2026-10-12: fixed API contract per team project team (planning redesign, stage 2).
         text("ALTER TABLE team_project_teams ADD COLUMN IF NOT EXISTS shared_contract_json TEXT"),
         text("ALTER TABLE team_project_teams ADD COLUMN IF NOT EXISTS unmet_lessons_json TEXT"),
+        # 2026-12-11: teacher closes a team early («Jamoani yopish»).
+        text("ALTER TABLE team_project_teams ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP WITH TIME ZONE"),
         # 2026-10-13: teachers archive team projects that are over.
         text("ALTER TABLE team_projects ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ"),
         # 2026-11-04: teachers can revert a penalty; wallet part is stored so the refund is exact.
