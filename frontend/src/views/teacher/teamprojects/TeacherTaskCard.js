@@ -55,7 +55,9 @@ const avatarColors = (name) => {
 export const taskWhy = (task, lang) => {
     const why = task?.interface_contract?.why;
     if (!why || typeof why !== 'object') return '';
-    return (lang === 'ru' && why.ru) || why.uz || why.ru || '';
+    // only strings render: a malformed contract must not put an object or array into the card
+    const text = (v) => (typeof v === 'string' ? v : '');
+    return (lang === 'ru' && text(why.ru)) || text(why.uz) || text(why.ru);
 };
 
 export const Avatar = ({ name, size = 28 }) => {

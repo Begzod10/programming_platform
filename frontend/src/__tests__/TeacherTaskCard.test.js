@@ -4,7 +4,7 @@ jest.mock('lucide-react', () => new Proxy({ __esModule: true }, {
 
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { TaskCard, deadlineInfo, initials } from '../views/teacher/teamprojects/TeacherTaskCard';
+import { TaskCard, deadlineInfo, initials, taskWhy } from '../views/teacher/teamprojects/TeacherTaskCard';
 
 const DAY = 86400000;
 const NOW = new Date('2026-10-06T10:00:00Z').getTime();
@@ -175,5 +175,19 @@ describe('TaskCard', () => {
         expect(container.querySelector('.ttd-card-why')).toBeNull();
         const { container: c2 } = renderCard({ ...baseTask, interface_contract: { why: { uz: '', ru: '' } } });
         expect(c2.querySelector('.ttd-card-why')).toBeNull();
+    });
+});
+
+describe('taskWhy', () => {
+    it('shows the reason in the chosen language', () => {
+        const task = { interface_contract: { why: { uz: 'backend: Django kerak', ru: 'backend: нужен Django' } } };
+        expect(taskWhy(task, 'ru')).toBe('backend: нужен Django');
+        expect(taskWhy(task, 'uz')).toBe('backend: Django kerak');
+    });
+
+    it('ignores values that are not strings', () => {
+        expect(taskWhy({ interface_contract: { why: { uz: { x: 1 }, ru: ['a'] } } }, 'ru')).toBe('');
+        expect(taskWhy({ interface_contract: { why: { uz: 5, ru: 'нужен Django' } } }, 'uz')).toBe('нужен Django');
+        expect(taskWhy({ interface_contract: { why: { uz: 'Django kerak', ru: 7 } } }, 'ru')).toBe('Django kerak');
     });
 });
