@@ -119,3 +119,15 @@ test('public profile offers the certificate PDF', async () => {
   const link = await screen.findByRole('link', { name: /PDF/ });
   expect(link).toHaveAttribute('href', 'http://test/api/v1/fullstack/verify/ABCD234567/pdf?lang=ru');
 });
+
+test('capstone evidence links the live app', async () => {
+  fetch.mockResolvedValue({ ok: true, status: 200, json: async () => cert({ evidence: [{
+    key: 'capstone', title_uz: 'Shaxsiy capstone', title_ru: 'Личный capstone', progress: '12/12',
+    evidence: [{ project_title: 'Kutubxona', task_title: 'Capstone', ai_score: 91,
+      github_url: 'https://github.com/ali/lib', live_url: 'https://lib.example.com' }],
+  }] }) });
+  renderVerify();
+  expect(await screen.findByText('Kutubxona')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Jonli ilova' })).toHaveAttribute('href', 'https://lib.example.com');
+  expect(screen.getByText(/sertifikat berilgan paytdagi havola/)).toBeInTheDocument();
+});

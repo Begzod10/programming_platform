@@ -12,6 +12,8 @@ const CHECKS = [
     // requirements "userbot_telethon" / "userbot_pyrogram": the student shows both of their own userbots live
     ['userbot_telethon', 'Userbot ishlaydi (Telethon)', 'Userbot работает (Telethon)'],
     ['userbot_pyrogram', 'Userbot ishlaydi (Pyrogram)', 'Userbot работает (Pyrogram)'],
+    // requirement "capstone_live": the student's solo capstone works live at the defense
+    ['capstone_live', "Capstone jonli ko'rsatildi", 'Capstone показан вживую'],
 ];
 const EMPTY_CHECKS = Object.fromEntries(CHECKS.map(([key]) => [key, false]));
 
@@ -66,7 +68,9 @@ const DefenseCard = ({ d, ru, onDecide }) => {
                         {(r.evidence || []).map((e, j) => (
                             <span key={j} className="ttp-muted"> · {/^https?:\/\//i.test(e.github_url || '')
                                 ? <a href={e.github_url} target="_blank" rel="noopener noreferrer">{e.task_title || e.project_title}</a>
-                                : (e.task_title || e.project_title)}</span>
+                                : (e.task_title || e.project_title)}
+                                {/^https?:\/\//i.test(e.live_url || '') && <>{' · '}<a href={e.live_url} target="_blank"
+                                    rel="noopener noreferrer">{ru ? 'онлайн' : 'jonli'}</a></>}</span>
                         ))}
                     </li>
                 ))}

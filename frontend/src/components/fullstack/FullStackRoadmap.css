@@ -35,3 +35,20 @@
 .fsr-chip { border:1px dashed #5b638a; color:#9aa3c7; border-radius:999px; padding:1px 10px; font-size:.8rem; }
 .fsr-chip-done { border-style:solid; border-color:#3fb37f; color:#7fe0b0; }
 .fsr-chip-done::before { content:'✓ '; }
+/* solo capstone panel */
+.fsc { margin:14px 0; padding:14px; border-radius:14px; background:rgba(139,123,242,.08); border:1px solid rgba(139,123,242,.3); }
+.fsc p { margin:8px 0; }
+.fsc-form { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.fsc-form label { font-size:.8rem; color:#9aa3c7; }
+.fsc-form input, .fsc-form textarea { padding:8px 10px; border-radius:10px; border:1px solid rgba(255,255,255,.15);
+    background:rgba(0,0,0,.2); color:inherit; font:inherit; }
+.fsc-form .fsr-btn { align-self:flex-start; margin-top:6px; }
+.fsc-ideas { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:4px 0; }
+.fsc-idea { border:1px solid #5b638a; background:none; color:#c9cff0; border-radius:999px; padding:2px 10px; font-size:.78rem; cursor:pointer; }
+.fsc-badge { display:inline-block; border-radius:999px; padding:1px 10px; font-size:.78rem; font-weight:700; }
+.fsc-ok { background:rgba(54,224,107,.15); color:#7fe0b0; }
+.fsc-no { background:rgba(240,85,107,.15); color:#f58a9a; }
+.fsc-wait { background:rgba(251,191,36,.15); color:#fcd34d; }
+.fsc-feedback { margin-top:8px; padding:8px 10px; border-left:3px solid #f59e0b; background:rgba(0,0,0,.15); font-size:.85rem; }
+.fsc-rubric { margin-top:8px; border-collapse:collapse; font-size:.85rem; }
+.fsc-rubric td { padding:3px 14px 3px 0; border-bottom:1px solid rgba(255,255,255,.07); }
