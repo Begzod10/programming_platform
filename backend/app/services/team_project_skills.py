@@ -6,7 +6,7 @@ means "how much of the best matching course did they complete" — see level_for
 """
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Set
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +41,19 @@ def level_for(ratio: float, has_verified_project: bool) -> str:
     return "Beginner"
 
 
+async def verified_project_students(db: AsyncSession, student_ids: List[int]) -> Set[int]:
+    """Ids of the students with at least one verified project (approved, VERIFIED_PROJECT_POINTS+).
+    Per student, not per area: one such project counts for every area (see level_for)."""
+    if not student_ids:
+        return set()
+    return set((await db.execute(
+        select(Project.student_id).where(
+            Project.student_id.in_(student_ids), Project.status == "Approved",
+            Project.points_earned >= VERIFIED_PROJECT_POINTS,
+        ).distinct()
+    )).scalars().all())
+
+
 async def build_skill_levels(db: AsyncSession, student_ids: List[int]) -> Dict[int, Dict[str, AreaSkill]]:
     """{student_id: {area: AreaSkill}} for every area in LEVEL_AREAS (task areas + tool areas) (Beginner when unseen).
     Three grouped queries regardless of how many students."""
@@ -63,12 +76,7 @@ async def build_skill_levels(db: AsyncSession, student_ids: List[int]) -> Dict[i
         .group_by(LessonCompletion.student_id, Lesson.course_id)
     )).all():
         done[sid][cid] = n
-    verified = set((await db.execute(
-        select(Project.student_id).where(
-            Project.student_id.in_(student_ids), Project.status == "Approved",
-            Project.points_earned >= VERIFIED_PROJECT_POINTS,
-        ).distinct()
-    )).scalars().all())
+    verified = await verified_project_students(db, student_ids)
 
     out: Dict[int, Dict[str, AreaSkill]] = {}
     for sid in student_ids:
