@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from app.models.team_project import TeamProjectTask, TeamProjectTeam, TaskStatus
 from app.services import skill_signals as ss
-from app.services.github_repo_service import fetch_github_snapshot, fetch_zip_snapshot
+from app.services.github_repo_service import _should_skip, fetch_github_snapshot, fetch_zip_snapshot
 from app.services.openapi_check import check_spec, is_spec_path
 
 logger = logging.getLogger(__name__)
@@ -86,7 +86,24 @@ async def _fetch(task: TeamProjectTask, own_files: list[str]) -> Optional[dict]:
     except Exception as e:  # noqa: BLE001
         logger.warning("[skill-rescore] fetch failed for task %s: %s", task.id, e)
         return None
-    return snap if isinstance(snap, dict) and snap.get("exists") else None
+    if not (isinstance(snap, dict) and snap.get("exists")):
+        return None
+    if _partial(snap, own_files):
+        logger.warning("[skill-rescore] partial fetch for task %s; keeping old tags", task.id)
+        return None
+    return snap
+
+
+def _partial(snap: dict, own_files: list[str]) -> bool:
+    """A snapshot that cannot be trusted to show the student's own evidence: no content at all, or an
+    own exact (non-glob) file that is in the repo and fetchable (not a dot-path, binary or migration)
+    but was not read. Re-scoring it would drop tags for files we never saw."""
+    if not (snap.get("content_text") or "").strip():
+        return True
+    exact = [f for f in own_files if "*" not in f]
+    included = set(snap.get("files_included") or [])
+    return any(p not in included and not _should_skip(p)
+               for p in ss.match_own_paths(snap.get("all_paths") or [], exact))
 
 
 async def rescore_tasks(db, *, apply: bool, team_id: Optional[int] = None, limit: Optional[int] = None,

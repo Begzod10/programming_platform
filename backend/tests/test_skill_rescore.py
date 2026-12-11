@@ -132,3 +132,53 @@ async def test_failed_fetch_through_rescore_tasks_keeps_tags(async_client, db_se
     db_session.expire_all()
     saved = json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)
     assert saved["confirmed"] == ["react", "tests"] and saved["rescore"] == "fetch_failed"
+
+
+async def _ai_task(async_client, db_session, files):
+    from tests.fullstack_helpers import make_student, make_team
+    s = await make_student(async_client, "ra")
+    t = await make_student(async_client, "rb")
+    team = await make_team(db_session, teacher_id=t, students=[s], lead_id=s, tasks=[
+        {"student_id": s, "skills": ["ai_groq"], "files": files}])
+    row = (await db_session.execute(select(TeamProjectTask).where(TeamProjectTask.team_id == team.id))).scalar_one()
+    row.submission_url = "https://github.com/x/y"
+    await db_session.commit()
+    return row.id
+
+
+async def _rescore_saved(db_session, tid):
+    await rescore_tasks(db_session, apply=True, pause_s=0)
+    db_session.expire_all()
+    return json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)
+
+
+async def test_empty_content_is_a_fetch_failure(async_client, db_session, monkeypatch):
+    tid = await _ai_task(async_client, db_session, ["backend/ai_service.py"])
+    snap = {"exists": True, "all_paths": ["backend/ai_service.py"], "files_included": [], "content_text": ""}
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", AsyncMock(return_value=snap))
+    saved = await _rescore_saved(db_session, tid)
+    assert saved["confirmed"] == ["ai_groq"] and saved["rescore"] == "fetch_failed"
+
+
+async def test_own_file_present_but_not_fetched_is_a_fetch_failure(async_client, db_session, monkeypatch):
+    tid = await _ai_task(async_client, db_session, ["backend/routes.py", "backend/ai_service.py"])
+    snap = {"exists": True, "all_paths": ["backend/routes.py", "backend/ai_service.py"],
+            "files_included": ["backend/routes.py"],
+            "content_text": "### backend/routes.py\n```\nx=1\n```"}
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", AsyncMock(return_value=snap))
+    saved = await _rescore_saved(db_session, tid)
+    assert saved["confirmed"] == ["ai_groq"] and saved["rescore"] == "fetch_failed"
+
+
+async def test_unfetchable_or_absent_own_files_do_not_fail_the_fetch(async_client, db_session, monkeypatch):
+    files = ["backend/routes.py", "backend/missing.py", ".github/workflows/*.yml", ".env.example",
+             "backend/migrations/versions/*.py", "backend/static/logo.png"]
+    tid = await _ai_task(async_client, db_session, files)
+    snap = {"exists": True,
+            "all_paths": ["backend/routes.py", ".github/workflows/ci.yml", ".env.example",
+                          "backend/migrations/versions/001.py", "backend/static/logo.png"],
+            "files_included": ["backend/routes.py"],
+            "content_text": "### backend/routes.py\n```\nx=1\n```"}
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", AsyncMock(return_value=snap))
+    saved = await _rescore_saved(db_session, tid)
+    assert saved["rescore"] == "ok" and saved["confirmed"] == []
