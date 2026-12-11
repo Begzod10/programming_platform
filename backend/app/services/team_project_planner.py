@@ -777,7 +777,7 @@ _MOCK_CRITERIA = (
 # counts nothing else, and Beginner/Intermediate pieces stay as hard as before.
 # Infra files are listed in the contract `files` of the task that owns them, so the review credits each
 # student only for their own files (globs: generated names of tests and migrations).
-INFRA_DOCKER_CI = ("Dockerfile", "docker-compose.yml", ".github/workflows/*.yml")
+INFRA_DOCKER_CI = ("Dockerfile", "docker-compose.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml")
 _OPENAPI_FILE = "openapi.yaml"
 _DOCKER_CRITERIA = (
     "Dockerfile bog'liqliklarni o'rnatadi va server (bot)ni ishga tushirish buyrug'i (CMD) bor",
@@ -905,15 +905,15 @@ def _stem(path: str) -> str:
 
 
 def test_files_for(blueprint: dict, files: list[str]) -> list[str]:
-    """One tests glob per task, named after the task's first backend (bot) code file — a skeleton file only
-    when the task has nothing else."""
+    """One tests glob per backend (bot) code file the task owns (de-duplicated, in order) — skeleton files
+    only when the task has no other code file."""
     code = [f for f in files if _is_code_file(f, blueprint)]
     skeleton = set(blueprint.get("files", {}).get("skeleton") or [])
     own = [f for f in code if f not in skeleton] or code
-    if not own:
-        return []
     pattern = _BOT_TEST_GLOB if blueprint.get("kind") == "bot" else _TEST_GLOBS.get(blueprint.get("backend_family"))
-    return [pattern.format(_stem(own[0]))] if pattern else []
+    if not own or not pattern:
+        return []
+    return list(dict.fromkeys(pattern.format(_stem(f)) for f in own))
 
 
 test_files_for.__test__ = False   # not a pytest test (imported by test modules)

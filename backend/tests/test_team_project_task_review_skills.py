@@ -119,6 +119,46 @@ def test_missing_contract_files_helper():
     assert module.missing_contract_files(many, paths) == many
 
 
+def test_missing_test_glob_warning_helper():
+    paths = ["backend/app.py", "backend/tests/test_routes_api.py"]
+    files = ["backend/tests/test_routes*.py", "backend/tests/test_ai_service*.py",
+             "backend/migrations/versions/*.py", ".github/workflows/*.yml"]
+    assert module.missing_test_globs(files, paths) == ["backend/tests/test_ai_service*.py"]
+    assert module.missing_test_globs(["backend/tests/controllers*.test.js"], paths) == \
+        ["backend/tests/controllers*.test.js"]
+
+
+async def test_review_warns_about_unmatched_test_glob(db_session, submitted_task):  # noqa: F811
+    task = submitted_task
+    await _set_contract(db_session, task, {"files": ["backend/app.py", "backend/tests/test_ai_service*.py",
+                                                     "backend/migrations/versions/*.py"]})
+    snap = _snapshot(["backend/app.py", "backend/tests/test_app.py"])
+    with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=snap)), \
+         patch.object(module, "call_chain", new=AsyncMock(return_value=("raw", _PARSED, "mock", 1))):
+        await review_task_submission(db_session, task.id)
+    await db_session.refresh(task)
+    fb = json.loads(task.ai_feedback_json)
+    assert fb["warnings"] == ["`backend/tests/test_ai_service*.py` ga mos test fayli topilmadi — "
+                              "testlar shu nom bilan bo'lishi kerak."]
+    assert fb["warnings_ru"] == ["Не найден файл тестов по шаблону `backend/tests/test_ai_service*.py` — "
+                                 "тесты должны называться так."]
+    assert task.status == TaskStatus.approved
+
+
+async def test_missing_file_and_test_glob_warnings_share_the_cap(db_session, submitted_task):  # noqa: F811
+    task = submitted_task
+    files = ["backend/app.py"] + [f"backend/m{i}.py" for i in range(4)] + \
+        ["backend/tests/test_a*.py", "backend/tests/test_b*.py"]
+    await _set_contract(db_session, task, {"files": files})
+    with patch.object(module, "fetch_github_snapshot", new=AsyncMock(return_value=_snapshot(["backend/app.py"]))), \
+         patch.object(module, "call_chain", new=AsyncMock(return_value=("raw", _PARSED, "mock", 1))):
+        await review_task_submission(db_session, task.id)
+    await db_session.refresh(task)
+    fb = json.loads(task.ai_feedback_json)
+    assert len(fb["warnings"]) == 5 and len(fb["warnings_ru"]) == 5
+    assert "test_a*" in fb["warnings"][4]
+
+
 async def test_review_without_signals_makes_no_extra_ai_call(db_session, submitted_task):  # noqa: F811
     task = submitted_task
     await _set_contract(db_session, task, {"files": ["backend/app.py"]})

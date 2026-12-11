@@ -192,6 +192,20 @@ def test_docker_ci_lands_on_the_members_backend_task():
     assert not any(f in _files(front) for f in INFRA_DOCKER_CI)
 
 
+def test_one_test_glob_per_own_backend_code_file():
+    bp = get_blueprint("booking", "flask")
+    own = ["backend/ai_service.py", "backend/routes.py", "backend/routes.py", "frontend/js/a.js"]
+    assert test_files_for(bp, own) == ["backend/tests/test_ai_service*.py", "backend/tests/test_routes*.py"]
+    skel = bp["files"]["skeleton"]
+    skel_code = [f for f in skel if f.startswith("backend/") and f.endswith(".py")]
+    assert test_files_for(bp, skel + ["backend/routes.py"]) == ["backend/tests/test_routes*.py"]
+    assert skel_code and "backend/tests/test_routes*.py" not in test_files_for(bp, skel)
+
+
+def test_ci_glob_covers_yaml_extension():
+    assert ".github/workflows/*.yml" in INFRA_DOCKER_CI and ".github/workflows/*.yaml" in INFRA_DOCKER_CI
+
+
 def test_test_files_fall_back_to_a_skeleton_code_file():
     bp = get_blueprint("booking", "flask")
     assert test_files_for(bp, ["README.md", "backend/app.py"]) == ["backend/tests/test_app*.py"]
