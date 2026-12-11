@@ -317,6 +317,44 @@ async def test_reassign_task_allows_owning_teacher(async_client, db_session, two
     assert resp.json()["status"] == "assigned"
 
 
+async def test_reassign_drops_the_planner_why_only_when_the_assignee_changes(
+    async_client, db_session, two_teams_project,
+):
+    """`why` explains why the planner gave THIS member the piece; after a reassignment it would be about someone else."""
+    fx = two_teams_project
+    team_a = fx["teams"][0]
+    members_a = (await db_session.execute(
+        select(TeamProjectMember).where(TeamProjectMember.team_id == team_a.id)
+    )).scalars().all()
+    contract = {"files": ["backend/app.py"], "skill_area": "flask",
+                "why": {"uz": "backend: Flask kerak", "ru": "backend: нужен Flask"}}
+    tasks = []
+    for order in (1, 2):
+        t = TeamProjectTask(
+            team_id=team_a.id, assigned_student_id=members_a[0].student_id, order=order,
+            title="T", title_ru="Т", description="D", description_ru="О",
+            required_level="Advanced", interface_contract_json=json.dumps(contract),
+            acceptance_criteria_json="[]", depends_on_json="[]", estimated_hours=4,
+        )
+        db_session.add(t)
+        tasks.append(t)
+    await db_session.commit()
+    moved, kept = tasks
+
+    for task, to in ((moved, members_a[1].student_id), (kept, members_a[0].student_id)):
+        resp = await async_client.post(
+            f"{BASE}/teams/{team_a.id}/tasks/{task.id}/reassign",
+            json={"student_id": to}, headers=fx["teacher_headers"],
+        )
+        assert resp.status_code == 200, resp.text
+    for task in tasks:
+        await db_session.refresh(task)
+    moved_contract = json.loads(moved.interface_contract_json)
+    assert "why" not in moved_contract
+    assert moved_contract["files"] == ["backend/app.py"]
+    assert json.loads(kept.interface_contract_json)["why"] == contract["why"]
+
+
 # ── 3b. regenerate concurrency guard ────────────────────────────────────────
 
 async def test_concurrent_regenerate_does_not_duplicate_tasks(

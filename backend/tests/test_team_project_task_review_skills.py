@@ -252,3 +252,15 @@ async def test_clean_review_has_no_warnings(db_session, submitted_task):  # noqa
     await db_session.refresh(task)
     fb = json.loads(task.ai_feedback_json)
     assert fb["warnings"] == [] and fb["warnings_ru"] == []
+
+
+def test_review_prompt_leaves_out_the_planner_why():
+    """`why` is a note for the teacher (what the member still needs), not part of the interface to review."""
+    from app.models.team_project import TeamProjectTask
+    from app.services.team_project_task_review import _build_task_review_prompt
+    task = TeamProjectTask(title="T", description="D", acceptance_criteria_json="[]",
+                           interface_contract_json=json.dumps({"files": ["backend/app.py"], "skill_area": "flask",
+                                                               "why": {"uz": "backend: Flask kerak", "ru": "x"}}))
+    prompt = _build_task_review_prompt(task, "")
+    assert "backend/app.py" in prompt
+    assert "Flask kerak" not in prompt and '"why"' not in prompt

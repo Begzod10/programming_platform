@@ -4,7 +4,7 @@ jest.mock('lucide-react', () => new Proxy({ __esModule: true }, {
 
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { TaskCard, deadlineInfo, initials } from '../views/teacher/teamprojects/TeacherTaskCard';
+import { TaskCard, deadlineInfo, initials, taskWhy } from '../views/teacher/teamprojects/TeacherTaskCard';
 
 const DAY = 86400000;
 const NOW = new Date('2026-10-06T10:00:00Z').getTime();
@@ -153,5 +153,41 @@ describe('TaskCard', () => {
         );
         expect(screen.getByText('Бэкенд API')).toBeInTheDocument();
         expect(screen.getByText('Создайте REST API на Flask.')).toBeInTheDocument();
+    });
+
+    test('shows why the member got this task, in the UI language', () => {
+        const why = { uz: 'backend: Django kerak', ru: 'backend: нужен Django' };
+        const task = { ...baseTask, interface_contract: { files: ['backend/api/views.py'], why } };
+        const { unmount } = renderCard(task);
+        expect(screen.getByText('backend: Django kerak')).toBeInTheDocument();
+        unmount();
+        render(
+            <TaskCard
+                task={task} members={members} allTasks={allTasks} lang="ru"
+                onReassign={jest.fn()} onDelete={jest.fn()} onReview={jest.fn()}
+            />,
+        );
+        expect(screen.getByText('backend: нужен Django')).toBeInTheDocument();
+    });
+
+    test('a task without a why (free-form plan) shows no note', () => {
+        const { container } = renderCard({ ...baseTask, interface_contract: { files: ['a.js'] } });
+        expect(container.querySelector('.ttd-card-why')).toBeNull();
+        const { container: c2 } = renderCard({ ...baseTask, interface_contract: { why: { uz: '', ru: '' } } });
+        expect(c2.querySelector('.ttd-card-why')).toBeNull();
+    });
+});
+
+describe('taskWhy', () => {
+    it('shows the reason in the chosen language', () => {
+        const task = { interface_contract: { why: { uz: 'backend: Django kerak', ru: 'backend: нужен Django' } } };
+        expect(taskWhy(task, 'ru')).toBe('backend: нужен Django');
+        expect(taskWhy(task, 'uz')).toBe('backend: Django kerak');
+    });
+
+    it('ignores values that are not strings', () => {
+        expect(taskWhy({ interface_contract: { why: { uz: { x: 1 }, ru: ['a'] } } }, 'ru')).toBe('');
+        expect(taskWhy({ interface_contract: { why: { uz: 5, ru: 'нужен Django' } } }, 'uz')).toBe('нужен Django');
+        expect(taskWhy({ interface_contract: { why: { uz: 'Django kerak', ru: 7 } } }, 'ru')).toBe('Django kerak');
     });
 });

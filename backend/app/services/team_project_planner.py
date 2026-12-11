@@ -175,9 +175,16 @@ def _member_area_table(members_summary: list[dict]) -> str:
         if not m.get("area_levels"):
             continue
         listed = ", ".join(f"{a}={lv}" for a, lv in areas.items()) or "hech qaysi soha (unga FAQAT html_css, required_level Beginner: sahifa markup'i yoki stil fayli)"
-        rows.append(f"- a'zo {i} ({m['full_name']}): {listed}")
+        wants = m.get("wants") or []
+        kerak = f" | Kerak: {', '.join(wants)}" if wants else ""
+        rows.append(f"- a'zo {i} ({m['full_name']}): {listed}{kerak}")
     if not rows:
         return ""
+    kerak_rule = (
+        "- «Kerak» — a'zoga Full Stack sertifikati uchun hali yetishmayotgan qismlar (family:<backend>, frontend, "
+        "css_*, ai_*, react_ts, db_design va h.k.). Darajasi yetsa, a'zoga shu qismni ber; loyihaning "
+        "texnologiyalarini O'ZGARTIRMA.\n"
+    ) if any(m.get("wants") for m in members_summary) else ""
     return (
         "\nA'ZOLAR VA ULAR OLA OLADIGAN SOHALAR (faqat kursi TUGATILGAN sohalar; vazifaning `skill_area` si shu ro'yxatdagi sohalardan bo'lsin):\n"
         + "\n".join(rows) + "\n"
@@ -186,6 +193,7 @@ def _member_area_table(members_summary: list[dict]) -> str:
         "- Faqat html_css kursini tugatgan a'zoga HTML/CSS fayllari (sahifa markup'i, stillar) ber; `.js`/`.py` fayllarni u olmasin.\n"
         "- Kuchsiz a'zoga ham hech bo'lmaganda bitta kichik fayl ber (masalan stil fayli yoki bitta sahifa) — vazifasiz a'zo qolmasin.\n"
         "- Qaysi a'zo biror kerakli sohani bilmasa, o'sha qismni boshqa a'zoga ber; o'ylab topilgan soha yozma.\n"
+        + kerak_rule
     )
 
 
@@ -408,7 +416,6 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
         }
         for m in members
     ]
-
     if blueprint:
         # Full Stack: a web team with an Advanced backend member also builds the AI endpoint; the AI provider,
         # the CSS framework (web) and the userbot library (bot) rotate towards what the members have not had yet.
@@ -425,7 +432,6 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
 
     theme = THEMES_BY_KEY.get(team.theme) or {"label": (tp.title if custom and tp.title else team.theme)}
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack, {"frontend": team.tech_stack, "backend": ""})
-    prompt = _with_brief(_build_plan_prompt(theme.get("label", team.theme), stack, members_summary, blueprint), brief)
 
     # A plan already exists (e.g. the teacher saved a manual plan or another
     # generation finished while this one was queued) — never materialize a
@@ -436,6 +442,11 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     )).scalar_one()
     if existing_tasks:
         return
+
+    # What each member still misses for the Full Stack certificate: steers who gets which piece (never which
+    # technologies the team uses) and who builds Docker + CI.
+    await _attach_wants(db, members_summary, blueprint)
+    prompt = _with_brief(_build_plan_prompt(theme.get("label", team.theme), stack, members_summary, blueprint), brief)
 
     team.generation_attempts += 1
     try:
@@ -510,9 +521,6 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     try:
         if blueprint:
             # Docker + CI goes to a member who has not had it confirmed yet (see docker_ci_owner_index).
-            done = await _docker_ci_done_safely(db, [m["student_id"] for m in members_summary])
-            for m in members_summary:
-                m["docker_ci_done"] = m["student_id"] in done
             augment_plan(plan, members_summary, blueprint)
         # A teacher-written project keeps the teacher's title; the AI's description summarises the plan.
         team.project_title = tp.title if custom and tp.title else plan["project_title"]
@@ -582,14 +590,27 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     await broadcast_project(db, team_project_id)
 
 
-async def _docker_ci_done_safely(db: AsyncSession, student_ids: list[int]) -> set[int]:
-    """Who already has Docker + CI confirmed; a failure here must not fail plan generation (-> nobody)."""
-    from app.services.fullstack_certificate import docker_ci_done_by_student
-    try:
-        return await docker_ci_done_by_student(db, student_ids)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("[team-planner] docker_ci_done lookup failed: %s", e)
-        return set()
+async def _attach_wants(db: AsyncSession, members_summary: list[dict], blueprint: Optional[dict]) -> None:
+    """Sets each member's `wants` (sorted Full Stack gap tokens, see fullstack_gaps) and `docker_ci_done`.
+    Bot teams and free-form plans (no blueprint) steer nothing, so no lookup. Each member is looked up on its
+    own: a failure must not fail plan generation nor wipe the teammates' gaps — that member wants nothing and
+    does not count as Docker + CI done."""
+    from app.services import fullstack_gaps
+    for m in members_summary:
+        m["wants"], m["docker_ci_done"] = [], False
+    if not blueprint or blueprint.get("kind") == "bot":
+        return
+    for m in members_summary:
+        sid = m["student_id"]
+        try:
+            # a savepoint: a failed query here must not leave the session's transaction aborted
+            async with db.begin_nested():
+                mine = (await fullstack_gaps.member_wants(db, [sid])).get(sid) or set()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[team-planner] Full Stack gaps lookup failed for student=%s: %s", sid, e)
+            continue
+        m["wants"] = sorted(mine)
+        m["docker_ci_done"] = "docker_ci" not in mine
 
 
 def _task_skill_area(task: dict) -> Optional[str]:
