@@ -13,15 +13,26 @@ const fmtDate = (v, ru) => {
 
 const isHttp = (u) => /^https?:\/\//i.test(u || '');
 
+// Readable names of skill tags in the drop explanations ([uz, ru]); an unknown tag is shown as is.
+const TAG_LABELS = {
+    ci: ['CI', 'CI'], docker: ['Docker', 'Docker'], tests: ['testlar', 'тесты'],
+    migrations: ['migratsiyalar', 'миграции'], openapi: ['OpenAPI', 'OpenAPI'], react: ['React', 'React'],
+    typescript: ['TypeScript', 'TypeScript'], css_tailwind: ['Tailwind', 'Tailwind'],
+    css_bootstrap: ['Bootstrap', 'Bootstrap'], css_sass: ['SASS', 'SASS'], ai_openai: ['OpenAI', 'OpenAI'],
+    ai_groq: ['Groq', 'Groq'], ai_gemini: ['Gemini', 'Gemini'], ai_anthropic: ['Anthropic', 'Anthropic'],
+};
+const tagLabel = (tag, ru) => (TAG_LABELS[tag] ? TAG_LABELS[tag][ru ? 1 : 0] : tag);
+
 // Why a skill tag of a task did not count toward a requirement ('' for an unknown reason).
 const droppedText = (d, ru) => {
+    const tag = tagLabel(d.tag, ru);
     if (d.reason === 'teammate_file') {
-        return ru ? `${d.task_title}: файл ${d.tag} принадлежит товарищу — напишите его в своей задаче`
-            : `${d.task_title}: ${d.tag} fayli jamoadoshingizniki — o'z vazifangizda yozing`;
+        return ru ? `${d.task_title}: файл ${tag} принадлежит товарищу — напишите его в своей задаче`
+            : `${d.task_title}: ${tag} fayli jamoadoshingizniki — o'z vazifangizda yozing`;
     }
     if (d.reason === 'no_own_evidence') {
-        return ru ? `${d.task_title}: ${d.tag} не найден в ваших файлах`
-            : `${d.task_title}: ${d.tag} o'z fayllaringizda topilmadi`;
+        return ru ? `${d.task_title}: ${tag} не найден в ваших файлах`
+            : `${d.task_title}: ${tag} o'z fayllaringizda topilmadi`;
     }
     return '';
 };
