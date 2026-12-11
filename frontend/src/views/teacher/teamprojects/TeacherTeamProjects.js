@@ -7,6 +7,10 @@ import { archivable, projectsForTab, bulkArchiveLabel, bulkArchiveConfirm } from
 import FullStackDefenses from './FullStackDefenses';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { pickLang } from '../../../utils/pickLang';
+import {
+    CHOICES, DEFAULT_SPEC, MAX_TEAM, buildCreateBody, courseLine, disabledChoice, formErrors, missingTech,
+    normalizeSpec, txt,
+} from './teamProjectForm';
 import './TeacherTeamProjects.css';
 
 // Deterministic pastel-on-dark avatar color, picked from the name so the
@@ -23,19 +27,62 @@ const avatarColors = (name) => {
 };
 const initials = (name) => (name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 
+const ChoiceGroup = ({ group, title, spec, setSpec, lang, withNone = false, note }) => (
+    <fieldset className="ttp-tech-group">
+        <legend>{title}</legend>
+        {[{ value: 'auto', label: txt(lang, 'auto') },
+          ...(withNone ? [{ value: 'none', label: txt(lang, 'none') }] : []),
+          ...CHOICES[group].map(c => ({ ...c, label: c.labelKey ? txt(lang, c.labelKey) : c.label }))].map(c => {
+            const off = disabledChoice(group, c.value, spec);
+            return (
+                <label key={c.value} className={`ttp-tech-option${off ? ' ttp-tech-option--off' : ''}`}>
+                    <input type="radio" name={`tech-${group}`} value={c.value} disabled={off}
+                           checked={spec[group] === c.value}
+                           onChange={() => setSpec(normalizeSpec({ ...spec, [group]: c.value }))} />
+                    {c.label}
+                </label>
+            );
+        })}
+        {note && <small className="ttp-tech-note">{note}</small>}
+    </fieldset>
+);
+
+const CandidateDetails = ({ candidate, lang }) => {
+    if (!candidate) return null;
+    const rows = [
+        ...candidate.finished.map(c => ({ ...c, state: txt(lang, 'finished'), mark: '✓' })),
+        ...(candidate.current ? [{ ...candidate.current, state: txt(lang, 'current'), mark: '▶' }] : []),
+    ];
+    if (rows.length === 0) return <p className="ttp-muted">{txt(lang, 'noneFinished')}</p>;
+    return (
+        <table className="ttp-course-table">
+            <tbody>
+                {rows.map(r => (
+                    <tr key={`${r.mark}${r.course_id}`}>
+                        <td>{r.mark} {r.title}</td><td>{r.percent}%</td><td>{r.state}</td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+    );
+};
+
 const CreateModal = ({ onClose, onCreated }) => {
     const { request } = useHttp();
+    const { lang } = useTranslation();
     const [groups, setGroups] = useState([]);
-    // groupId is a FILTER/quick-select convenience only — picking one just
-    // bulk-checks its students, it is NOT required to submit and does not
-    // have to match who ends up selected. The actual group_id sent to the
-    // backend (still a required FK there — see create_team_project) is
-    // derived from the selection itself at submit time (whichever group
-    // most of the picked students belong to), never from this dropdown.
+    // Students' finished / current courses, one request for the whole picker (GET /team-projects/candidates).
+    const [candidates, setCandidates] = useState({});
+    // groupId is a quick-select convenience only (bulk-checks a group's students); the group_id sent to the
+    // backend is derived from the final selection at submit time (inferGroupId).
     const [groupId, setGroupId] = useState('');
-    const [teamSize, setTeamSize] = useState(2);
+    const [title, setTitle] = useState('');
+    const [description, setDescription] = useState('');
+    const [spec, setSpec] = useState(DEFAULT_SPEC);
     const [deadlineDays, setDeadlineDays] = useState(14);
+    const [lead, setLead] = useState('');
     const [selected, setSelected] = useState({});
+    const [expanded, setExpanded] = useState(null);
     const [search, setSearch] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState(null);
@@ -44,10 +91,11 @@ const CreateModal = ({ onClose, onCreated }) => {
         request(`${API_URL}v1/groups/`, 'GET', null, headers())
             .then(data => setGroups(Array.isArray(data) ? data : []))
             .catch(() => {});
+        request(`${API_URL}v1/team-projects/candidates`, 'GET', null, headers())
+            .then(data => setCandidates(Object.fromEntries((Array.isArray(data) ? data : []).map(c => [c.student_id, c]))))
+            .catch(() => {});
     }, [request]);
 
-    // Quick-select: bulk-check a group's students. Leaves any other
-    // group's checkboxes (from a previous pick) exactly as they were.
     const chooseGroup = (id) => {
         setGroupId(id);
         const group = groups.find(g => String(g.id) === String(id));
@@ -75,15 +123,12 @@ const CreateModal = ({ onClose, onCreated }) => {
     const selectedCount = selectedIds.length;
     const query = search.trim().toLowerCase();
     const matches = (s) => !query || (s.full_name || s.username || '').toLowerCase().includes(query);
+    const studentsById = {};
+    for (const g of groups) for (const s of g.students || []) studentsById[s.id] = s;
+    const missing = missingTech(spec, selectedIds, candidates);
 
-    // The backend still needs ONE group_id (its FK, and the "one active
-    // assignment per group" collision check) — but the teacher is picking
-    // people, not a group, so derive it instead of asking for it: whichever
-    // of the teacher's groups has the most students in common with the
-    // current selection wins. Ties go to whichever group comes first in
-    // `groups` (stable, not random) — with real rosters a tie across two
-    // full groups is vanishingly rare, and this only decides bookkeeping,
-    // never who's on the team.
+    // The backend still needs ONE group_id (its FK): whichever of the teacher's groups has the most students
+    // in common with the selection (ties: first group). Bookkeeping only, never who is on the team.
     const inferGroupId = () => {
         let bestId = null;
         let bestCount = -1;
@@ -95,94 +140,115 @@ const CreateModal = ({ onClose, onCreated }) => {
     };
 
     const submit = async () => {
-        if (selectedCount < 2) { setError("Kamida 2 ta o'quvchi tanlang"); return; }
-        // Always derived fresh from the final selection — the dropdown is
-        // just a filter to bulk-check a group, so a teacher who quick-picked
-        // one group and then hand-edited the selection afterward should not
-        // have that first click silently win over what they actually chose.
+        const form = { title, description, deadlineDays, lead, spec };
+        const problems = formErrors(form, selectedIds, lang);
+        if (problems.length) { setError(problems.join('. ')); return; }
         const derivedGroupId = inferGroupId();
-        if (!derivedGroupId) { setError("Kamida bitta o'quvchi biror guruhga tegishli bo'lishi kerak"); return; }
+        if (!derivedGroupId) { setError(txt(lang, 'needGroup')); return; }
         setBusy(true);
         setError(null);
         try {
-            await request(`${API_URL}v1/team-projects`, 'POST', JSON.stringify({
-                group_id: Number(derivedGroupId),
-                team_size: Number(teamSize),
-                deadline_days: Number(deadlineDays),
-                student_ids: selectedIds,
-            }), headers());
+            await request(`${API_URL}v1/team-projects`, 'POST',
+                JSON.stringify(buildCreateBody(form, selectedIds, derivedGroupId)), headers());
             onCreated();
             onClose();
         } catch (e) {
-            // Prefer the clean backend message over useHttp's verbose
-            // "Could not fetch <url>, status: N: ..." wrapper — a teacher
-            // shouldn't see a URL and status code in a form error banner.
+            // Prefer the clean backend message over useHttp's "Could not fetch <url>, status: N" wrapper.
             const backendMessage = e?.response?.data?.error?.message || e?.response?.data?.detail;
-            setError(backendMessage || "Topshiriq yaratib bo'lmadi");
+            setError(typeof backendMessage === 'string' ? backendMessage : txt(lang, 'failed'));
         } finally {
             setBusy(false);
         }
     };
+
+    const isBot = spec.backend === 'aiogram';
 
     return ReactDOM.createPortal(
         <div className="ttp-overlay" onClick={onClose}>
             <div className="ttp-modal ttp-modal--wide ttp-modal--create" onClick={e => e.stopPropagation()}>
                 <header className="ttp-modal-head ttp-modal-head--accent">
                     <div>
-                        <h3>Jamoaviy loyiha topshirig'i</h3>
-                        <p className="ttp-modal-subtitle">Pastda ishtirokchilarni o'zingiz belgilang</p>
+                        <h3>{txt(lang, 'title')}</h3>
+                        <p className="ttp-modal-subtitle">{txt(lang, 'subtitle')}</p>
                     </div>
                     <button className="ttp-close" onClick={onClose}>✕</button>
                 </header>
                 <div className="ttp-modal-body">
                     <div className="ttp-form-row">
                         <label className="ttp-field">
-                            <span>Guruh bo'yicha tezkor tanlash (ixtiyoriy)</span>
-                            <select value={groupId} onChange={e => chooseGroup(e.target.value)}>
-                                <option value="">— guruh tanlab, hammasini belgilash —</option>
-                                {groups.map(g => (
-                                    <option key={g.id} value={g.id}>
-                                        {g.name} ({g.students?.length ?? 0} ta o'quvchi)
-                                    </option>
-                                ))}
-                            </select>
+                            <span>{txt(lang, 'name')} *</span>
+                            <input value={title} maxLength={300} placeholder={txt(lang, 'namePh')}
+                                   onChange={e => setTitle(e.target.value)} />
                         </label>
                         <label className="ttp-field ttp-field--sm">
-                            <span>Jamoa hajmi</span>
-                            <input type="number" min={2} max={10} value={teamSize}
-                                   onChange={e => setTeamSize(e.target.value)} />
-                        </label>
-                        <label className="ttp-field ttp-field--sm">
-                            <span>Muddat (kun)</span>
+                            <span>{txt(lang, 'deadline')} *</span>
                             <input type="number" min={7} max={90} value={deadlineDays}
                                    onChange={e => setDeadlineDays(e.target.value)} />
                             {Number(deadlineDays) < 10 && (
                                 <small className="ttp-hint" role="note">
-                                    {Number(deadlineDays) < 7
-                                        ? "Kamida 7 kun kerak"
-                                        : "Tavsiya: kamida 10 kun (backend tayyor bo'lgach frontend ulanadi, oxirida birlashtirish)"}
+                                    {Number(deadlineDays) < 7 ? txt(lang, 'deadlineMin') : txt(lang, 'deadlineHint')}
                                 </small>
                             )}
                         </label>
+                    </div>
+                    <label className="ttp-field">
+                        <span>{txt(lang, 'description')} *</span>
+                        <textarea className="ttp-textarea" rows={3} maxLength={4000} value={description}
+                                  placeholder={txt(lang, 'descriptionPh')} onChange={e => setDescription(e.target.value)} />
+                    </label>
+
+                    <div className="ttp-field">
+                        <span>{txt(lang, 'tech')}</span>
+                        <div className="ttp-tech-grid">
+                            <ChoiceGroup group="frontend" title={txt(lang, 'frontend')} spec={spec} setSpec={setSpec}
+                                         lang={lang} note={spec.frontend === 'react_ts' ? txt(lang, 'reactNote') : null} />
+                            <ChoiceGroup group="backend" title={txt(lang, 'backend')} spec={spec} setSpec={setSpec} lang={lang} />
+                            {isBot
+                                ? <ChoiceGroup group="userbot" title={txt(lang, 'userbot')} spec={spec} setSpec={setSpec}
+                                               lang={lang} withNone />
+                                : <ChoiceGroup group="css" title={txt(lang, 'css')} spec={spec} setSpec={setSpec}
+                                               lang={lang} withNone />}
+                            <fieldset className="ttp-tech-group">
+                                <legend>{txt(lang, 'extras')}</legend>
+                                {[['docker_ci', 'docker'], ['tests', 'tests'], ['ai', 'ai']].map(([key, label]) => {
+                                    const off = key === 'ai' && disabledChoice('ai', true, spec);
+                                    return (
+                                        <label key={key} className={`ttp-tech-option${off ? ' ttp-tech-option--off' : ''}`}>
+                                            <input type="checkbox" checked={!!spec[key]} disabled={off}
+                                                   onChange={e => setSpec(normalizeSpec({ ...spec, [key]: e.target.checked }))} />
+                                            {txt(lang, label)}
+                                        </label>
+                                    );
+                                })}
+                            </fieldset>
+                        </div>
+                        {missing.length > 0 && (
+                            <div className="ttp-tech-warn" role="alert">
+                                ⚠ {txt(lang, 'warnPrefix')}: <b>{missing.map(m => m.label).join(', ')}</b>. {txt(lang, 'warnTail')}
+                            </div>
+                        )}
                     </div>
 
                     {groups.length > 0 && (
                         <div className="ttp-field">
                             <div className="ttp-picker-label-row">
-                                <span>O'quvchilarni tanlang</span>
-                                <span className={`ttp-selected-pill${selectedCount < 2 ? ' ttp-selected-pill--warn' : ''}`}>
-                                    {selectedCount} ta tanlandi
+                                <span>{txt(lang, 'members')}</span>
+                                <span className={`ttp-selected-pill${selectedCount < 2 || selectedCount > MAX_TEAM ? ' ttp-selected-pill--warn' : ''}`}>
+                                    {selectedCount} {txt(lang, 'selected')}
                                 </span>
                             </div>
-                            <p className="ttp-picker-hint">
-                                Ishtirok etmaydiganlarni belgidan chiqaring, kerak bo'lsa boshqa guruhdan ham qo'shing.
-                            </p>
-                            <input
-                                className="ttp-search"
-                                placeholder="🔍 Ism bo'yicha qidirish…"
-                                value={search}
-                                onChange={e => setSearch(e.target.value)}
-                            />
+                            <p className="ttp-picker-hint">{txt(lang, 'pickerHint')}</p>
+                            <div className="ttp-form-row">
+                                <select className="ttp-quick-group" value={groupId} onChange={e => chooseGroup(e.target.value)}
+                                        aria-label={txt(lang, 'quickGroup')}>
+                                    <option value="">{txt(lang, 'quickGroupPh')}</option>
+                                    {groups.map(g => (
+                                        <option key={g.id} value={g.id}>{g.name} ({g.students?.length ?? 0})</option>
+                                    ))}
+                                </select>
+                                <input className="ttp-search" placeholder={txt(lang, 'search')} value={search}
+                                       onChange={e => setSearch(e.target.value)} />
+                            </div>
                             <div className="ttp-student-picker">
                                 {groups.map(g => {
                                     const visible = (g.students || []).filter(matches);
@@ -194,42 +260,62 @@ const CreateModal = ({ onClose, onCreated }) => {
                                             <div className="ttp-student-picker-group-head">
                                                 <span className="ttp-student-picker-group-name">{g.name}</span>
                                                 {(g.students || []).length > 0 && (
-                                                    <button
-                                                        type="button"
-                                                        className="ttp-select-all-btn"
-                                                        onClick={() => setGroupAll(g, !allChecked)}
-                                                    >
-                                                        {allChecked ? 'Hammasini bekor qilish' : 'Hammasini tanlash'}
+                                                    <button type="button" className="ttp-select-all-btn"
+                                                            onClick={() => setGroupAll(g, !allChecked)}>
+                                                        {allChecked ? txt(lang, 'unselectAll') : txt(lang, 'selectAll')}
                                                     </button>
                                                 )}
                                             </div>
                                             {(g.students || []).length === 0 && (
-                                                <p className="ttp-muted">O'quvchilar yo'q</p>
+                                                <p className="ttp-muted">{txt(lang, 'noStudents')}</p>
                                             )}
                                             <div className="ttp-student-grid">
                                                 {visible.map(s => {
                                                     const name = s.full_name || s.username;
                                                     const [bg, fg] = avatarColors(name);
                                                     const checked = !!selected[s.id];
+                                                    const c = candidates[s.id];
+                                                    const key = `${g.id}-${s.id}`;
+                                                    const open = expanded === key;
                                                     return (
-                                                        <label
-                                                            key={s.id}
-                                                            className={`ttp-student-chip${checked ? ' ttp-student-chip--on' : ''}`}
-                                                        >
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={checked}
-                                                                onChange={() => toggleStudent(s.id)}
-                                                            />
-                                                            <span
-                                                                className="ttp-student-avatar"
-                                                                style={{ background: bg, color: fg }}
-                                                            >
-                                                                {initials(name)}
-                                                            </span>
-                                                            <span className="ttp-student-chip-name">{name}</span>
-                                                            <span className="ttp-student-chip-check" aria-hidden="true">✓</span>
-                                                        </label>
+                                                        <div key={s.id}
+                                                             className={`ttp-student-card${checked ? ' ttp-student-card--on' : ''}${open ? ' ttp-student-card--open' : ''}`}>
+                                                            <label className="ttp-student-card-top">
+                                                                <input type="checkbox" checked={checked}
+                                                                       onChange={() => toggleStudent(s.id)} />
+                                                                <span className="ttp-student-avatar" style={{ background: bg, color: fg }}>
+                                                                    {initials(name)}
+                                                                </span>
+                                                                <span className="ttp-student-chip-name">{name}</span>
+                                                                {checked && String(s.id) === String(lead) && (
+                                                                    <span className="ttp-lead-mark" title={txt(lang, 'lead')}>♛</span>
+                                                                )}
+                                                                <span className="ttp-student-chip-check" aria-hidden="true">✓</span>
+                                                            </label>
+                                                            {c && (
+                                                                <>
+                                                                    <div className="ttp-student-now">{courseLine(c, lang)}</div>
+                                                                    {c.current && (
+                                                                        <div className="ttp-progress">
+                                                                            <span style={{ width: `${c.current.percent}%` }} />
+                                                                        </div>
+                                                                    )}
+                                                                    <div className="ttp-student-done">
+                                                                        {c.finished.length === 0
+                                                                            ? <span className="ttp-done-tag ttp-done-tag--none">{txt(lang, 'noneFinished')}</span>
+                                                                            : c.finished.slice(0, 3).map(f => (
+                                                                                <span key={f.course_id} className="ttp-done-tag" title={f.title}>✓ {f.title}</span>
+                                                                            ))}
+                                                                        {c.finished.length > 3 && <span className="ttp-done-tag">+{c.finished.length - 3}</span>}
+                                                                    </div>
+                                                                    <button type="button" className="ttp-details-btn" aria-expanded={open}
+                                                                            onClick={() => setExpanded(open ? null : key)}>
+                                                                        {open ? '▾' : '▸'} {txt(lang, 'details')}
+                                                                    </button>
+                                                                    {open && <CandidateDetails candidate={c} lang={lang} />}
+                                                                </>
+                                                            )}
+                                                        </div>
                                                     );
                                                 })}
                                             </div>
@@ -237,20 +323,33 @@ const CreateModal = ({ onClose, onCreated }) => {
                                     );
                                 })}
                                 {query && groups.every(g => (g.students || []).filter(matches).length === 0) && (
-                                    <p className="ttp-muted ttp-no-results">
-                                        "{search}" bo'yicha hech kim topilmadi
-                                    </p>
+                                    <p className="ttp-muted ttp-no-results">"{search}" {txt(lang, 'nobodyFound')}</p>
                                 )}
                             </div>
                         </div>
                     )}
 
+                    {selectedCount >= 2 && (
+                        <label className="ttp-field ttp-lead-field">
+                            <span>{txt(lang, 'lead')}</span>
+                            <select value={lead} onChange={e => setLead(e.target.value)}>
+                                <option value="">{txt(lang, 'leadAuto')}</option>
+                                {selectedIds.map(id => (
+                                    <option key={id} value={id}>
+                                        {studentsById[id]?.full_name || studentsById[id]?.username || `#${id}`}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+
                     {error && <div className="ttp-error">{error}</div>}
                 </div>
                 <footer className="ttp-modal-foot">
-                    <button className="ttp-btn ttp-btn--ghost" onClick={onClose} disabled={busy}>Bekor qilish</button>
+                    <span className="ttp-foot-note">{txt(lang, 'aiNote')}</span>
+                    <button className="ttp-btn ttp-btn--ghost" onClick={onClose} disabled={busy}>{txt(lang, 'cancel')}</button>
                     <button className="ttp-btn ttp-btn--primary" onClick={submit} disabled={busy}>
-                        {busy ? 'Yaratilmoqda…' : 'Yaratish'}
+                        {busy ? txt(lang, 'creating') : txt(lang, 'create')}
                     </button>
                 </footer>
             </div>
