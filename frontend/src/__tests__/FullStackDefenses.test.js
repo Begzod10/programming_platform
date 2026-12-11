@@ -159,3 +159,14 @@ test('does not link non-http urls', async () => {
   expect(await screen.findByText('Aziz Aliyev')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: /Cart page|API/ })).not.toBeInTheDocument();
 });
+
+test('certificate row links the PDF (uz/ru) and the public verify page', async () => {
+  render(<FullStackDefenses show="certificates" />);
+  await screen.findByText('Vali Valiyev');
+  expect(screen.getByRole('link', { name: /^PDF$/ })).toHaveAttribute(
+    'href', 'http://test/api/v1/fullstack/verify/ABCDEFGH23/pdf');
+  expect(screen.getByRole('link', { name: /PDF RU/ })).toHaveAttribute(
+    'href', 'http://test/api/v1/fullstack/verify/ABCDEFGH23/pdf?lang=ru');
+  expect(screen.getByRole('link', { name: /Verify/ })).toHaveAttribute('href', '/verify/ABCDEFGH23');
+  expect(screen.queryByText('Aziz Aliyev')).not.toBeInTheDocument();
+});

@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -14,8 +15,12 @@ from app.dependencies import get_current_student, get_current_teacher, get_db
 from app.models.fullstack import FAILED, PASSED, REQUESTED, FullStackCertificate, FullStackDefense, FullStackGitCheck
 from app.models.user import Student, UserRole
 from app.schemas.fullstack import (
-    DecideIn, DecideOut, DefenseOut, FullStackMe, GitCheckOut, RevokeIn, TeacherCertificateOut, TeacherDefenseOut, VerifyOut,
+    DecideIn, DecideOut, DefenseOut, FullStackMe, GitCheckOut, RatingOut, RevokeIn, TeacherCertificateOut,
+    TeacherDefenseOut, TeacherStudentRoadmap, VerifyOut,
 )
+from app.models.group import Group, student_groups
+from app.models.project import Project
+from app.models.team_project import TeamProjectMember, TeamProjectTask, TeamProjectTeam
 from app.services import fullstack_certificate as fc
 from app.services.teacher_students import teacher_student_ids_subquery
 from app.services.notification_service import notify_fullstack_decided, notify_fullstack_defense_requested
@@ -55,15 +60,14 @@ def _retry_after(last_failed) -> Optional[datetime]:
     return until if until > datetime.now(timezone.utc) else None
 
 
-@router.get("/me", response_model=FullStackMe)
-async def my_roadmap(db: AsyncSession = Depends(get_db), student: Student = Depends(get_current_student)):
+async def _roadmap(db, student: Student) -> dict:
     sid = student.id
     reqs = await fc.compute_requirements(db, sid)
     open_ = (await _defenses(db, sid, REQUESTED))[:1]
     failed = (await _defenses(db, sid, FAILED))[:1]
     cert = (await db.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id == sid))).scalar_one_or_none()
-    return FullStackMe(
+    return dict(
         requirements=reqs,
         can_request=fc.can_request(reqs),
         open_defense=_defense_out(open_[0]) if open_ else None,
@@ -74,6 +78,11 @@ async def my_roadmap(db: AsyncSession = Depends(get_db), student: Student = Depe
         github_username=student.github_username,
         git_checked_at=await _last_git_check(db, sid),
     )
+
+
+@router.get("/me", response_model=FullStackMe)
+async def my_roadmap(db: AsyncSession = Depends(get_db), student: Student = Depends(get_current_student)):
+    return FullStackMe(**await _roadmap(db, student))
 
 
 GIT_CHECK_EVERY = timedelta(minutes=10)   # GitHub API budget: one refresh per student per 10 minutes
@@ -344,3 +353,119 @@ async def revoke_certificate(certificate_id: int, body: RevokeIn, db: AsyncSessi
     return TeacherCertificateOut(
         id=c.id, code=c.code, student_full_name=fn or un, issued_at=c.issued_at,
         revoked=True, revoked_at=c.revoked_at, revoked_reason=c.revoked_reason)
+
+
+# ---- teacher: who is close to the certificate -------------------------------------------------------
+
+RATING_TTL = timedelta(seconds=60)
+RATING_CACHE: dict = {}   # (teacher_id, group_id) -> RatingOut; ~15 checks per student, so cache a minute
+_FRACTION = re.compile(r"^\s*(\d+)\s*/\s*(\d+)")
+
+
+def _ratio(progress: str) -> float:
+    m = _FRACTION.match(progress or "")
+    if not m or int(m.group(2)) == 0:
+        return 0.0
+    return int(m.group(1)) / int(m.group(2))
+
+
+def _next_step(reqs: list[dict]) -> Optional[dict]:
+    """The automatic requirement still missing that is furthest along; ties keep REQUIREMENTS order."""
+    best, best_ratio = None, -1.0
+    for r in reqs:
+        if r["done"] or r.get("teacher_check") or r.get("locked"):
+            continue
+        ratio = _ratio(r.get("progress"))
+        if ratio > best_ratio:
+            best, best_ratio = r, ratio
+    return best
+
+
+async def _counts(db, stmt) -> dict:
+    return {sid: n for sid, n in (await db.execute(stmt)).all()}
+
+
+async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) -> RatingOut:
+    groups = (await db.execute(
+        select(Group.id, Group.name).where(Group.teacher_id == tid).order_by(Group.name))).all()
+    if group_id is not None:
+        ids_q = (select(student_groups.c.student_id)
+                 .join(Group, Group.id == student_groups.c.group_id)
+                 .where(Group.id == group_id, Group.teacher_id == tid))
+    else:
+        ids_q = select(teacher_student_ids_subquery(tid).c.student_id)
+    students = (await db.execute(
+        select(Student.id, Student.full_name, Student.username).where(Student.id.in_(ids_q)))).all()
+    ids = [s.id for s in students]
+    if not ids:
+        return RatingOut(computed_at=now, groups=[{"id": g.id, "name": g.name} for g in groups], students=[])
+
+    group_names: dict = {}
+    for sid, name in (await db.execute(
+            select(student_groups.c.student_id, Group.name)
+            .join(Group, Group.id == student_groups.c.group_id)
+            .where(Group.teacher_id == tid, student_groups.c.student_id.in_(ids))
+            .order_by(Group.name))).all():
+        group_names.setdefault(sid, []).append(name)
+
+    member = (select(TeamProjectMember.student_id, func.count(func.distinct(TeamProjectMember.team_id)))
+              .join(TeamProjectTeam, TeamProjectTeam.id == TeamProjectMember.team_id)
+              .where(TeamProjectMember.student_id.in_(ids))
+              .group_by(TeamProjectMember.student_id))
+    joined = await _counts(db, member)
+    submitted = await _counts(db, member.where(TeamProjectTeam.submitted_at.isnot(None)))
+    accepted = await _counts(db, member.join(Project, Project.id == TeamProjectTeam.final_project_id)
+                             .where(Project.status == "Approved"))
+    avg = await _counts(db, select(TeamProjectTask.assigned_student_id, func.avg(TeamProjectTask.ai_score))
+                        .where(TeamProjectTask.assigned_student_id.in_(ids), TeamProjectTask.ai_score.isnot(None))
+                        .group_by(TeamProjectTask.assigned_student_id))
+    certs = {c.student_id: c for c in (await db.execute(
+        select(FullStackCertificate).where(FullStackCertificate.student_id.in_(ids)))).scalars()}
+    open_def = {sid for (sid,) in (await db.execute(
+        select(FullStackDefense.student_id).where(
+            FullStackDefense.student_id.in_(ids), FullStackDefense.status == REQUESTED))).all()}
+
+    rows = []
+    for s in students:
+        reqs = await fc.compute_requirements(db, s.id)
+        auto = [r for r in reqs if not r.get("teacher_check") and not r["locked"]]
+        cert = certs.get(s.id)
+        rows.append(dict(
+            student_id=s.id, full_name=s.full_name or s.username, groups=group_names.get(s.id, []),
+            done=sum(1 for r in auto if r["done"]), total=len(auto), requirements=reqs,
+            projects={"joined": joined.get(s.id, 0), "submitted": submitted.get(s.id, 0),
+                      "accepted": accepted.get(s.id, 0)},
+            qualifying=len(await fc._qualifying(db, s.id)),
+            avg_score=round(float(avg[s.id]), 1) if avg.get(s.id) is not None else None,
+            next_step=_next_step(reqs),
+            certificate={"code": cert.code, "revoked": cert.revoked_at is not None} if cert else None,
+            open_defense=s.id in open_def,
+        ))
+    rows.sort(key=lambda r: (-r["done"], -r["qualifying"], -(r["avg_score"] or -1), r["full_name"].lower()))
+    return RatingOut(computed_at=now, groups=[{"id": g.id, "name": g.name} for g in groups], students=rows)
+
+
+@router.get("/teacher/rating", response_model=RatingOut)
+async def teacher_rating(group_id: Optional[int] = None, refresh: bool = False,
+                         db: AsyncSession = Depends(get_db), teacher: Student = Depends(get_current_teacher)):
+    """The teacher's students ranked by Full Stack requirements met (cached for RATING_TTL; ?refresh=1)."""
+    key = (teacher.id, group_id)
+    now = datetime.now(timezone.utc)
+    hit = RATING_CACHE.get(key)
+    if hit is not None and not refresh and hit.computed_at + RATING_TTL > now:
+        return hit
+    out = await _compute_rating(db, teacher.id, group_id, now)
+    RATING_CACHE[key] = out
+    return out
+
+
+@router.get("/teacher/students/{student_id}", response_model=TeacherStudentRoadmap)
+async def teacher_student_roadmap(student_id: int, db: AsyncSession = Depends(get_db),
+                                  teacher: Student = Depends(get_current_teacher)):
+    mine = teacher_student_ids_subquery(teacher.id)
+    student = (await db.execute(select(Student).where(
+        Student.id == student_id, Student.id.in_(select(mine.c.student_id))))).scalar_one_or_none()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Talaba topilmadi")
+    return TeacherStudentRoadmap(student_id=student.id, full_name=student.full_name or student.username,
+                                 **await _roadmap(db, student))

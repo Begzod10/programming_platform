@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { API_URL, useHttp, headers } from '../../../api/search/base';
 import { useTranslation } from '../../../i18n/useTranslation';
 import './TeacherTeamProjects.css';
+import { fullStackCertPdfUrl } from '../../../components/fullstack/certPdf';
 
 const CHECKS = [
     ['explain_code', 'Kodini tushuntirish', 'Объяснение кода'],
@@ -131,6 +132,12 @@ const CertificateRow = ({ c, ru, onRevoke }) => {
     return (
         <li>
             <strong>{c.student_full_name}</strong> · <code>{c.code}</code> · {fmtDate(c.issued_at, ru)}
+            {' '}<a className="ttp-btn ttp-btn--ghost ttp-btn--inline" href={fullStackCertPdfUrl(c.code)}
+                target="_blank" rel="noopener noreferrer">PDF</a>
+            {' '}<a className="ttp-btn ttp-btn--ghost ttp-btn--inline" href={fullStackCertPdfUrl(c.code, true)}
+                target="_blank" rel="noopener noreferrer">PDF RU</a>
+            {' '}<a className="ttp-btn ttp-btn--ghost ttp-btn--inline" href={`/verify/${c.code}`}
+                target="_blank" rel="noopener noreferrer">Verify ↗</a>
             {c.revoked ? (
                 <span className="ttp-muted"> · {ru ? 'отозван' : 'bekor qilingan'}
                     {c.revoked_reason ? `: ${c.revoked_reason}` : ''}</span>
@@ -157,7 +164,8 @@ const CertificateRow = ({ c, ru, onRevoke }) => {
     );
 };
 
-const FullStackDefenses = () => {
+// show: 'all' (both lists), 'defenses' or 'certificates' (one sub-tab of the Full Stack panel)
+const FullStackDefenses = ({ show = 'all' }) => {
     const { request } = useHttp();
     const { lang } = useTranslation();
     const ru = lang === 'ru';
@@ -198,22 +206,29 @@ const FullStackDefenses = () => {
 
     return (
         <section className="ttp-fullstack">
-            <h3>{ru ? 'Защиты Full Stack' : 'Full Stack himoyalari'}</h3>
             {loadError && (
                 <p className="ttp-error" role="alert">
                     {ru ? 'Не удалось загрузить данные.' : "Ma'lumotlarni yuklab bo'lmadi."}
                 </p>
             )}
-            {open.length === 0 && !loadError && (
-                <p className="ttp-muted">{ru ? 'Нет ожидающих защит.' : "Kutayotgan himoyalar yo'q."}</p>
+            {show !== 'certificates' && (
+                <>
+                    <h3>{ru ? 'Защиты Full Stack' : 'Full Stack himoyalari'}</h3>
+                    {open.length === 0 && !loadError && (
+                        <p className="ttp-muted">{ru ? 'Нет ожидающих защит.' : "Kutayotgan himoyalar yo'q."}</p>
+                    )}
+                    {open.map(d => <DefenseCard key={d.id} d={d} ru={ru} onDecide={decide} />)}
+                </>
             )}
-            {open.map(d => <DefenseCard key={d.id} d={d} ru={ru} onDecide={decide} />)}
-
-            <h4>{ru ? 'Сертификаты' : 'Sertifikatlar'}</h4>
-            {certs.length === 0 ? (
-                <p className="ttp-muted">{ru ? 'Сертификатов пока нет.' : "Hali sertifikat yo'q."}</p>
-            ) : (
-                <ul>{certs.map(c => <CertificateRow key={c.id} c={c} ru={ru} onRevoke={revoke} />)}</ul>
+            {show !== 'defenses' && (
+                <>
+                    <h4>{ru ? 'Сертификаты' : 'Sertifikatlar'}</h4>
+                    {certs.length === 0 ? (
+                        <p className="ttp-muted">{ru ? 'Сертификатов пока нет.' : "Hali sertifikat yo'q."}</p>
+                    ) : (
+                        <ul className="ttp-cert-list">{certs.map(c => <CertificateRow key={c.id} c={c} ru={ru} onRevoke={revoke} />)}</ul>
+                    )}
+                </>
             )}
         </section>
     );
