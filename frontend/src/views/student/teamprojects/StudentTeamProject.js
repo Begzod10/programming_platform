@@ -74,7 +74,16 @@ export const SubmittedCode = ({ task, ru }) => {
     );
 };
 
-const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview, submitting, retrying, lang }) => {
+// The day the teacher closed the team, in the reader's language.
+const closedDate = (iso, ru) => {
+    try {
+        return new Date(iso).toLocaleDateString(ru ? 'ru-RU' : 'uz-UZ');
+    } catch {
+        return iso;
+    }
+};
+
+const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview, submitting, retrying, lang, closed }) => {
     const ru = lang === 'ru';
     const [url, setUrl] = useState('');
     const [file, setFile] = useState(null);
@@ -149,7 +158,7 @@ const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview,
                     )}
                 </div>
             )}
-            {isMine && task.status !== 'approved' && (
+            {isMine && task.status !== 'approved' && !closed && (
                 <div className="stp-submit-row">
                     <label className="stp-field-label" htmlFor={`stp-url-${task.id}`}><Link2 size={13} /> {ru ? 'Ссылка на GitHub' : 'GitHub havolasi'}</label>
                     <input
@@ -338,9 +347,10 @@ const StudentTeamProject = () => {
     // with no signal ratings exist (see PeerRatings' initialRatings).
     // ratingSubmitted flips true only once every teammate is covered,
     // matching submitRatings' own all-or-nothing submit.
-    const myTeamStatus = current?.my_team?.status;
+    // Server-computed (TeamRead.finished): final submitted, teacher closed, or deadline passed.
+    const myTeamFinished = !!current?.my_team?.finished;
     useEffect(() => {
-        if (!myTeamId || !(myTeamStatus === 'submitted' || myTeamStatus === 'reviewed')) return;
+        if (!myTeamId || !myTeamFinished) return;
         let cancelled = false;
         (async () => {
             try {
@@ -365,7 +375,7 @@ const StudentTeamProject = () => {
             }
         })();
         return () => { cancelled = true; };
-    }, [myTeamId, myTeamStatus, meId, request]);
+    }, [myTeamId, myTeamFinished, meId, request]);
 
     useEffect(() => {
         try {
@@ -386,6 +396,8 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
+            // 409: the teacher closed the team meanwhile — reload so the closed notice replaces the form.
+            if (e?.response?.status === 409) await reload();
             setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
         } finally {
             setSubmittingId(null);
@@ -417,6 +429,8 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
+            // 409: the teacher closed the team meanwhile — reload so the closed notice replaces the form.
+            if (e?.response?.status === 409) await reload();
             setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
         } finally {
             setSubmittingId(null);
@@ -452,6 +466,7 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
+            if (e?.response?.status === 409) await reload();  // closed meanwhile (or already finalized)
             setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось завершить проект' : "Loyihani yakunlab bo'lmadi"));
         } finally {
             setFinalizing(false);
@@ -556,6 +571,14 @@ const StudentTeamProject = () => {
 
             {error && <div className="stp-error-banner" role="alert">{error}</div>}
 
+            {team.closed_at && (
+                <p className="stp-closed-notice" role="status">
+                    {ru
+                        ? `Команда закрыта учителем (${closedDate(team.closed_at, ru)}) — сдача закрыта. Ваши одобренные задачи уровня Advanced с оценкой 85+ засчитываются в сертификат.`
+                        : `Jamoa o'qituvchi tomonidan yopilgan (${closedDate(team.closed_at, ru)}) — topshirish yopiq. Advanced darajadagi, 85+ ball bilan tasdiqlangan vazifalaringiz sertifikatga hisoblanadi.`}
+                </p>
+            )}
+
             <TeamContractCard contract={team.shared_contract} ru={ru} />
             <UnmetLessons lessons={team.unmet_lessons} ru={ru} audience="student" />
 
@@ -625,6 +648,7 @@ const StudentTeamProject = () => {
                         onSubmitFile={submitTaskFile}
                         onRetryReview={retryReview}
                         lang={lang}
+                        closed={!!team.closed_at}
                     />
                 ))}
             </div>
@@ -639,7 +663,7 @@ const StudentTeamProject = () => {
                 </p>
             )}
 
-            {role === 'lead' && ((team.status !== 'submitted' && team.status !== 'reviewed') || team.can_refinalize) && (
+            {role === 'lead' && !team.closed_at && ((team.status !== 'submitted' && team.status !== 'reviewed') || team.can_refinalize) && (
                 <div className="stp-finalize">
                     <div className="stp-submit-row" style={{ width: '100%' }}>
                         <label className="stp-field-label" htmlFor="stp-final-url"><Link2 size={13} /> {ru ? 'Ссылка на GitHub итогового проекта' : "Yakuniy loyiha GitHub havolasi"}</label>
@@ -665,7 +689,7 @@ const StudentTeamProject = () => {
                 <p className="stp-muted">{ru ? 'Проект уже отправлен как финальный.' : 'Loyiha allaqachon yakuniy topshirildi.'}</p>
             )}
 
-            {(team.status === 'submitted' || team.status === 'reviewed') && (
+            {team.finished && (
                 <PeerRatings
                     key={myRatingsLoaded ? 'hydrated' : 'loading'}
                     team={team}

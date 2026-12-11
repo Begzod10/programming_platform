@@ -32,6 +32,7 @@ from app.schemas.team_project import (
     PeerRatingRead, MyPeerRatingRead, TeamEventRead, ManualPlanBody,
     TeacherReviewBody, ExtendDeadlineBody, HistoryProjectRead, HistoryTeamRow, CandidateRead,
 )
+from app.services.fullstack_certificate import finished_team_ids, team_is_finished
 from app.services.team_project_archive import is_past
 from app.services.team_project_service import create_custom_team_project, create_team_project
 from app.services.team_project_planner import generate_plan_for_team, validate_plan, MAX_GENERATION_ATTEMPTS
@@ -123,7 +124,8 @@ def _unmet_lessons(team: TeamProjectTeam) -> list:
     return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
 
 
-def _team_read(team: TeamProjectTeam) -> TeamRead:
+def _team_read(team: TeamProjectTeam, deadline_days: int) -> TeamRead:
+    """deadline_days: the team project's, for TeamRead.finished (see team_is_finished)."""
     theme = THEMES_BY_KEY.get(team.theme)
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack)
     return TeamRead(
@@ -133,6 +135,8 @@ def _team_read(team: TeamProjectTeam) -> TeamRead:
         project_title=team.project_title, project_description=team.project_description,
         lead_student_id=team.lead_student_id, final_project_id=team.final_project_id,
         generation_attempts=team.generation_attempts,
+        closed_at=team.closed_at,
+        finished=team_is_finished(team, deadline_days),
         shared_contract=_shared_contract(team),
         unmet_lessons=_unmet_lessons(team),
         members=[
@@ -147,7 +151,7 @@ def _team_read(team: TeamProjectTeam) -> TeamRead:
     )
 
 
-def _redact_team_read_for_other_student(team: TeamProjectTeam) -> TeamRead:
+def _redact_team_read_for_other_student(team: TeamProjectTeam, deadline_days: int) -> TeamRead:
     """Same as _team_read but for a team the viewer is NOT a member of —
     drops skill levels and task detail (score, feedback, submission URL).
     Per the spec's own guardrail: "Students never see other members' skill
@@ -165,6 +169,8 @@ def _redact_team_read_for_other_student(team: TeamProjectTeam) -> TeamRead:
         project_title=team.project_title, project_description=team.project_description,
         lead_student_id=team.lead_student_id, final_project_id=team.final_project_id,
         generation_attempts=team.generation_attempts,
+        closed_at=team.closed_at,
+        finished=team_is_finished(team, deadline_days),
         members=[
             MemberRead(
                 student_id=m.student_id,
@@ -184,7 +190,7 @@ def _team_project_read(tp: TeamProject) -> TeamProjectRead:
         id=tp.id, group_id=tp.group_id, course_id=tp.course_id, status=tp.status.value,
         team_size=tp.team_size, deadline_days=tp.deadline_days, created_at=tp.created_at,
         archived_at=tp.archived_at, can_archive=is_past(tp, utcnow()),
-        teams=[_team_read(t) for t in tp.teams],
+        teams=[_team_read(t, tp.deadline_days) for t in tp.teams],
     )
 
 
@@ -195,7 +201,8 @@ def _team_project_read_for_student(tp: TeamProject, my_team_id: int) -> TeamProj
         id=tp.id, group_id=tp.group_id, course_id=tp.course_id, status=tp.status.value,
         team_size=tp.team_size, deadline_days=tp.deadline_days, created_at=tp.created_at,
         teams=[
-            _team_read(t) if t.id == my_team_id else _redact_team_read_for_other_student(t)
+            _team_read(t, tp.deadline_days) if t.id == my_team_id
+            else _redact_team_read_for_other_student(t, tp.deadline_days)
             for t in tp.teams
         ],
     )
@@ -252,12 +259,13 @@ async def broadcast_team(db: AsyncSession, team_id: int) -> None:
         .options(
             selectinload(TeamProjectTeam.members).selectinload(TeamProjectMember.student),
             selectinload(TeamProjectTeam.tasks).selectinload(TeamProjectTask.assigned_student),
+            selectinload(TeamProjectTeam.team_project),
         )
     )).scalar_one_or_none()
     if team is None:
         return
     await team_ws_manager.broadcast(
-        team_id, {"type": "team_update", "data": _team_read(team).model_dump(mode="json")}
+        team_id, {"type": "team_update", "data": _team_read(team, team.team_project.deadline_days).model_dump(mode="json")}
     )
 
 
@@ -325,7 +333,7 @@ async def team_ws(
         team_out = next((t for t in tp.teams if t.id == team_id), None)
         if team_out is not None:
             await websocket.send_json(
-                {"type": "team_update", "data": _team_read(team_out).model_dump(mode="json")}
+                {"type": "team_update", "data": _team_read(team_out, tp.deadline_days).model_dump(mode="json")}
             )
     except Exception as exc:
         import logging as _logging
@@ -499,7 +507,7 @@ async def my_team_projects(
         team, membership = _find_team_and_membership(tp, student.id)
         if team is None:
             continue
-        my_team = _team_read(team)
+        my_team = _team_read(team, tp.deadline_days)
         if team.status in (TeamStatus.submitted, TeamStatus.reviewed) and team.final_project_id:
             final = (await db.execute(
                 select(Project.status, Project.reviewed_at, Project.instructor_feedback,
@@ -682,7 +690,7 @@ async def regenerate_team_plan(
 
         tp = await _fetch_team_project(db, team.team_project_id)
         team_out = next(t for t in tp.teams if t.id == team_id)
-        return _team_read(team_out)
+        return _team_read(team_out, tp.deadline_days)
 
 
 # ── Teacher: author a plan by hand (AI-disabled / attempts-exhausted fallback) ─
@@ -782,7 +790,7 @@ async def create_manual_plan(
     team_out = next(t for t in tp.teams if t.id == team_id)
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)
-    return _team_read(team_out)
+    return _team_read(team_out, tp.deadline_days)
 
 
 
@@ -886,6 +894,7 @@ async def upload_task_zip(
         select(TeamProjectTeam).where(TeamProjectTeam.id == team_id)
     )).scalar_one()
     _guard_team_not_finalized(team)
+    _guard_team_not_closed(team)
     if task.status == TaskStatus.approved:
         raise HTTPException(status_code=400, detail="Bu vazifa allaqachon tasdiqlangan")
     if review_is_running(task):
@@ -966,6 +975,7 @@ async def submit_task(
         select(TeamProjectTeam).where(TeamProjectTeam.id == team_id)
     )).scalar_one()
     _guard_team_not_finalized(team)
+    _guard_team_not_closed(team)
     if task.status == TaskStatus.approved:
         raise HTTPException(status_code=400, detail="Bu vazifa allaqachon tasdiqlangan")
     if review_is_running(task):
@@ -1204,6 +1214,50 @@ async def extend_team_deadline(
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)
     return {"extended_tasks": len(tasks), "deadline_at": new_deadline.isoformat()}
+
+
+TEAM_CLOSED_DETAIL = "Jamoa yopilgan"  # the frontend's localizeTeamProjectError adds the Russian
+
+
+def _guard_team_not_closed(team: TeamProjectTeam) -> None:
+    """Once the teacher closed the team («Jamoani yopish»), its record is frozen: the approved tasks
+    count toward the certificate and nothing more may be submitted or finalized. A passed deadline
+    never blocks — only closed_at does."""
+    if team.closed_at is not None:
+        raise HTTPException(status_code=409, detail=TEAM_CLOSED_DETAIL)
+
+
+# ── Teacher: close the team («Jamoani yopish») ───────────────────────────────
+@router.post("/teams/{team_id}/close", response_model=TeamRead)
+async def close_team(
+        team_id: int,
+        db: AsyncSession = Depends(get_db),
+        teacher: Student = Depends(get_current_teacher),
+):
+    """Ends the team early: its approved tasks now count toward the Full Stack certificate (see
+    fullstack_certificate), and task submit / finalize answer 409 from here on."""
+    await _load_owned_team(db, team_id, teacher)
+    # Lock the row before the checks (as finalize_team does): a close racing a finalize must not
+    # set closed_at on a team that has just submitted its final.
+    team = (await db.execute(
+        select(TeamProjectTeam).where(TeamProjectTeam.id == team_id).with_for_update()
+        .execution_options(populate_existing=True)
+    )).scalar_one()
+    if team.status in (TeamStatus.submitted, TeamStatus.reviewed):
+        raise HTTPException(status_code=409, detail="Jamoa allaqachon yakunlangan")
+    _guard_team_not_closed(team)
+
+    team.closed_at = utcnow()
+    db.add(TeamProjectEvent(
+        team_project_id=team.team_project_id, team_id=team_id,
+        actor_student_id=teacher.id, event_type="team_closed",
+        payload_json=json.dumps({}),
+    ))
+    await db.commit()
+    await broadcast_team(db, team_id)
+    await broadcast_project(db, team.team_project_id)
+    tp = await _fetch_team_project(db, team.team_project_id)
+    return _team_read(next(t for t in tp.teams if t.id == team_id), tp.deadline_days)
 
 
 # ── Teacher: delete a task ───────────────────────────────────────────────────
@@ -1496,6 +1550,7 @@ async def finalize_team(
         raise HTTPException(status_code=404, detail="Jamoa topilmadi")
     if team.lead_student_id != student.id:
         raise HTTPException(status_code=403, detail="Faqat jamoa integratori yakunlashi mumkin")
+    _guard_team_not_closed(team)
     # Without this, calling finalize twice (double-click, retry after a slow
     # response) creates a second Project row and silently overwrites
     # final_project_id — found while reviewing this endpoint, not reported.
@@ -1592,7 +1647,7 @@ async def finalize_team(
     team_out = next(t for t in tp.teams if t.id == team_id)
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)
-    return _team_read(team_out)
+    return _team_read(team_out, tp.deadline_days)
 
 
 # ── Student: peer ratings (after the team has submitted) ───────────────────
@@ -1607,7 +1662,8 @@ async def submit_peer_ratings(
     )).scalar_one_or_none()
     if team is None:
         raise HTTPException(status_code=404, detail="Jamoa topilmadi")
-    if team.status not in (TeamStatus.submitted, TeamStatus.reviewed):
+    # Finished = final submitted, teacher closed («Jamoani yopish») or deadline passed (finished_team_ids).
+    if team.id not in await finished_team_ids(db, [team]):
         raise HTTPException(
             status_code=400, detail="Baholash faqat jamoa yakunlangandan keyin mumkin",
         )

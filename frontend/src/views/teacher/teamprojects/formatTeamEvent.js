@@ -26,6 +26,7 @@ const EVENT_LABELS = {
     peer_ratings_submitted: "A'zolar bir-birini baholadi",
     stack_changed: "Texnologiya o'zgartirildi",
     task_edited: 'Vazifa tahrirlandi',
+    team_closed: "O'qituvchi jamoani yopdi",
 };
 
 export function formatTeamEvent(event) {

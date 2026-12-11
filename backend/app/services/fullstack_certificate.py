@@ -7,6 +7,7 @@ defense request is refused.
 import json
 import secrets
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Awaitable, Callable, Optional
 
@@ -16,12 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.course import Course
 from app.models.project import Project
 from app.models.team_project import (
-    TaskStatus, TeamProjectPeerRating, TeamProjectTask, TeamProjectTeam, TeamStatus,
+    TaskStatus, TeamProject, TeamProjectPeerRating, TeamProjectTask, TeamProjectTeam, TeamStatus,
 )
 from app.services.achievement_service import check_course_completion
 from app.services.fullstack_capstone import check_capstone
 from app.services.skill_signals import confirmed_skills
 from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_title
+from app.utils.datetime_utils import utcnow
 
 MIN_LEVEL = "Advanced"
 MIN_TASK_SCORE = 85
@@ -145,23 +147,78 @@ def _dropped(rows, needed) -> list:
     return out
 
 
+def _naive_utc(moment):
+    """Comparable form: SQLite returns naive datetimes where Postgres returns aware ones."""
+    if moment is None or moment.tzinfo is None:
+        return moment
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def team_deadline(team, task_deadlines: list, deadline_days: int) -> Optional[datetime]:
+    """The latest task deadline, else the team's start (plan generated, else created) + deadline_days."""
+    deadlines = [d for d in task_deadlines if d is not None]
+    if deadlines:
+        return max(deadlines, key=_naive_utc)
+    start = team.plan_generated_at or team.created_at
+    return start + timedelta(days=deadline_days) if start else None
+
+
+def is_team_closed(team, deadline: Optional[datetime], now: datetime) -> bool:
+    """Closed: the final was submitted (accepted or not), the teacher closed the team, or the deadline passed."""
+    if team.status in (TeamStatus.submitted, TeamStatus.reviewed) or team.closed_at is not None:
+        return True
+    return deadline is not None and _naive_utc(deadline) <= _naive_utc(now)
+
+
+async def _team_deadlines(db, team_ids) -> dict:
+    """{team_id: deadline} — latest task deadline and the project's deadline_days, in one grouped query."""
+    if not team_ids:
+        return {}
+    rows = (await db.execute(
+        select(TeamProjectTeam, TeamProject.deadline_days, func.max(TeamProjectTask.deadline_at))
+        .join(TeamProject, TeamProject.id == TeamProjectTeam.team_project_id)
+        .outerjoin(TeamProjectTask, TeamProjectTask.team_id == TeamProjectTeam.id)
+        .where(TeamProjectTeam.id.in_(team_ids))
+        .group_by(TeamProjectTeam.id, TeamProject.deadline_days)
+    )).all()
+    return {team.id: team_deadline(team, [last], days) for team, days, last in rows}
+
+
+async def finished_team_ids(db, teams) -> set:
+    """Ids of the teams that are finished (see is_team_closed: final submitted, teacher closed, or
+    deadline passed). The one rule for "finished" — counting approved tasks, accepting and counting
+    peer ratings, and TeamRead.finished all use it. It never blocks anything: only closed_at does."""
+    now = utcnow()
+    teams = list(teams)
+    open_ids = {t.id for t in teams if not is_team_closed(t, None, now)}
+    deadlines = await _team_deadlines(db, open_ids)
+    return {t.id for t in teams if is_team_closed(t, deadlines.get(t.id), now)}
+
+
+def team_is_finished(team, deadline_days: int, now: Optional[datetime] = None) -> bool:
+    """finished_team_ids for one team whose tasks are already loaded (TeamRead builds it without a query)."""
+    deadline = team_deadline(team, [t.deadline_at for t in team.tasks], deadline_days)
+    return is_team_closed(team, deadline, now or utcnow())
+
+
 async def _qualifying(db, student_id, layer=None):
-    """[(task, team, final_project)] of approved Advanced work of this student (any layer if None)."""
+    """[(task, team, final_project or None)] of this student's own approved Advanced 85+ tasks in closed teams
+    (any layer if None). The team final is not needed: see is_team_closed."""
     rows = (await db.execute(
         select(TeamProjectTask, TeamProjectTeam, Project)
         .join(TeamProjectTeam, TeamProjectTask.team_id == TeamProjectTeam.id)
-        .join(Project, TeamProjectTeam.final_project_id == Project.id)
+        .outerjoin(Project, TeamProjectTeam.final_project_id == Project.id)
         .where(
             TeamProjectTask.assigned_student_id == student_id,
             TeamProjectTask.status == TaskStatus.approved,
             TeamProjectTask.required_level == MIN_LEVEL,
             TeamProjectTask.ai_score >= MIN_TASK_SCORE,
-            TeamProjectTeam.status == TeamStatus.reviewed,
-            Project.status == "Approved",
         )
         .order_by(TeamProjectTask.id)
     )).all()
-    return [(t, team, p) for t, team, p in rows if layer is None or task_layer(_contract(t)) == layer]
+    rows = [(t, team, p) for t, team, p in rows if layer is None or task_layer(_contract(t)) == layer]
+    finished = await finished_team_ids(db, {team.id: team for _, team, _ in rows}.values())
+    return [(t, team, p) for t, team, p in rows if team.id in finished]
 
 
 async def qualifying_tasks(db: AsyncSession, student_id: int, layer: str):
@@ -272,15 +329,17 @@ async def _check_react_ts(db, student_id):
 
 
 async def _check_peers(db, student_id):
-    row = (await db.execute(
-        select(func.count(TeamProjectPeerRating.id), func.avg(TeamProjectPeerRating.score))
+    # Plain columns, not entities: a team already in the session's identity map may be stale.
+    rows = (await db.execute(
+        select(TeamProjectPeerRating.score, TeamProjectTeam.id, TeamProjectTeam.status, TeamProjectTeam.closed_at)
         .join(TeamProjectTeam, TeamProjectPeerRating.team_id == TeamProjectTeam.id)
-        .where(
-            TeamProjectPeerRating.rated_student_id == student_id,
-            TeamProjectTeam.status.in_([TeamStatus.submitted, TeamStatus.reviewed]),
-        )
-    )).one()
-    count, avg = row[0] or 0, float(row[1] or 0)
+        .where(TeamProjectPeerRating.rated_student_id == student_id)
+    )).all()
+    # Only ratings on finished teams count (final submitted, teacher closed, or deadline passed).
+    finished = await finished_team_ids(db, {r.id: r for r in rows}.values())
+    scores = [r.score for r in rows if r.id in finished]
+    count = len(scores)
+    avg = sum(scores) / count if count else 0.0
     if not count:
         return RequirementResult(False, "0", [])
     shown = Decimal(str(round(avg, 6))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)  # 4.25 -> 4.3
@@ -301,7 +360,7 @@ async def _check_courses(db, student_id):
 
 
 def _skill_check(*needed: str):
-    """One qualifying task (approved, Advanced, 85+, final accepted) whose review confirmed
+    """One qualifying task (approved, Advanced, 85+, team closed) whose review confirmed
     every skill in `needed` (see skill_signals)."""
     async def check(db, student_id):
         rows = await _qualifying(db, student_id)
@@ -313,7 +372,7 @@ def _skill_check(*needed: str):
 
 
 async def qualifying_teams(db: AsyncSession, student_id: int):
-    """[(team, final_project)] the student was a member of, final accepted, with a GitHub repo."""
+    """[(team, final_project)] the student was a member of, final submitted (accepted or not), with a GitHub repo."""
     from app.models.team_project import TeamProjectMember
     rows = (await db.execute(
         select(TeamProjectTeam, Project)
@@ -321,8 +380,7 @@ async def qualifying_teams(db: AsyncSession, student_id: int):
         .join(TeamProjectMember, TeamProjectMember.team_id == TeamProjectTeam.id)
         .where(
             TeamProjectMember.student_id == student_id,
-            TeamProjectTeam.status == TeamStatus.reviewed,
-            Project.status == "Approved",
+            TeamProjectTeam.status.in_((TeamStatus.submitted, TeamStatus.reviewed)),
             Project.github_url.isnot(None),
         )
         .order_by(TeamProjectTeam.id)

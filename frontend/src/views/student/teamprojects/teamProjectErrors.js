@@ -22,6 +22,7 @@ const RU = {
     "Noto'g'ri ZIP fayl!": 'Повреждённый ZIP-файл!',
     'Faqat jamoa integratori yakunlashi mumkin': 'Завершить проект может только интегратор команды',
     'Jamoa allaqachon yakunlangan': 'Команда уже завершила проект',
+    'Jamoa yopilgan': 'Команда закрыта',
     'Barcha vazifalar tasdiqlanmagan': 'Подтверждены не все задания',
     'Yakuniy loyiha uchun GitHub havolasini kiriting (https://github.com/...)':
         'Укажите ссылку на GitHub для финального проекта (https://github.com/...)',
