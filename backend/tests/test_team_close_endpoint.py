@@ -8,6 +8,7 @@ import zipfile
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from sqlalchemy import select
 
 from app.models.team_project import TaskStatus, TeamProjectEvent, TeamStatus
@@ -151,3 +152,82 @@ async def test_deadline_passed_still_allows_submit_and_finalize(async_client, db
             headers=_lead_headers(fx, team),
         )
     assert fin.status_code == 200, fin.text
+
+
+
+def _member_headers(fx, sid):
+    return fx["student_headers"][dict(zip(fx["student_ids"], fx["student_usernames"]))[sid]]
+
+
+async def _team_members(db_session, team):
+    from app.models.team_project import TeamProjectMember
+    return [m.student_id for m in (await db_session.execute(
+        select(TeamProjectMember).where(TeamProjectMember.team_id == team.id)
+    )).scalars().all()]
+
+
+async def test_teacher_actions_still_work_on_a_closed_team(async_client, db_session, two_teams_project):
+    """Closing freezes the students only: the teacher can still review a task, reassign one and grade
+    the final."""
+    from app.models.project import Project
+    fx = two_teams_project
+    team, task, _ = await _team_with_task(db_session, fx, status=TaskStatus.submitted)
+    assert (await async_client.post(f"{BASE}/teams/{team.id}/close", headers=fx["teacher_headers"])).status_code == 200
+
+    other = next(s for s in await _team_members(db_session, team) if s != task.assigned_student_id)
+    ra = await async_client.post(f"{BASE}/teams/{team.id}/tasks/{task.id}/reassign",
+                                 json={"student_id": other}, headers=fx["teacher_headers"])
+    assert ra.status_code == 200, ra.text
+
+    await db_session.refresh(task)
+    task.status = TaskStatus.submitted  # reassign resets it; put it back up for review
+    await db_session.commit()
+    rv = await async_client.post(f"{BASE}/teams/{team.id}/tasks/{task.id}/teacher-review",
+                                 json={"decision": "approve"}, headers=fx["teacher_headers"])
+    assert rv.status_code == 200, rv.text
+    assert rv.json()["status"] == "approved"
+
+    # A final that exists on a closed team (e.g. data from before the close) can still be graded.
+    final = Project(student_id=team.lead_student_id, title="Final", description="d", status="Submitted", difficulty_level="Advanced",
+                    github_url="https://github.com/acme/final-graded")
+    db_session.add(final)
+    await db_session.flush()
+    team.final_project_id = final.id
+    await db_session.commit()
+    gr = await async_client.patch(f"/api/v1/project/{final.id}/grade", json={"grade": "A"},
+                                  headers=fx["teacher_headers"])
+    assert gr.status_code == 200, gr.text
+    await db_session.refresh(final)
+    assert final.grade == "A"
+
+
+async def test_deadline_passed_does_not_block_peer_ratings(async_client, db_session, two_teams_project):
+    fx = two_teams_project
+    team, task, rater_headers = await _team_with_task(
+        db_session, fx, status=TaskStatus.approved, deadline_at=utcnow() - timedelta(days=5))
+    team.status = TeamStatus.submitted
+    await db_session.commit()
+    other = next(s for s in await _team_members(db_session, team) if s != task.assigned_student_id)
+    r = await async_client.post(f"{BASE}/teams/{team.id}/peer-ratings",
+                                json=[{"rated_student_id": other, "score": 5}], headers=rater_headers)
+    assert r.status_code == 204, r.text
+
+
+async def test_peer_rating_on_a_closed_team_is_accepted_and_counts_for_peers(
+    async_client, db_session, two_teams_project,
+):
+    from app.services import fullstack_certificate as fc
+    fx = two_teams_project
+    team, task, rater_headers = await _team_with_task(db_session, fx, status=TaskStatus.approved)
+    other = next(s for s in await _team_members(db_session, team) if s != task.assigned_student_id)
+
+    def peers():
+        return fc.compute_requirements(db_session, other)
+
+    assert (await async_client.post(f"{BASE}/teams/{team.id}/close", headers=fx["teacher_headers"])).status_code == 200
+    r = await async_client.post(f"{BASE}/teams/{team.id}/peer-ratings",
+                                json=[{"rated_student_id": other, "score": 5}], headers=rater_headers)
+    assert r.status_code == 204, r.text
+
+    req = next(x for x in await peers() if x["key"] == "peers")
+    assert req["progress"] == "5.0 (1)"

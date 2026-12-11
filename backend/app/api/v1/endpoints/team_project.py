@@ -1650,7 +1650,8 @@ async def submit_peer_ratings(
     )).scalar_one_or_none()
     if team is None:
         raise HTTPException(status_code=404, detail="Jamoa topilmadi")
-    if team.status not in (TeamStatus.submitted, TeamStatus.reviewed):
+    # A team the teacher closed («Jamoani yopish») is finished too: its members rate each other.
+    if team.status not in (TeamStatus.submitted, TeamStatus.reviewed) and team.closed_at is None:
         raise HTTPException(
             status_code=400, detail="Baholash faqat jamoa yakunlangandan keyin mumkin",
         )

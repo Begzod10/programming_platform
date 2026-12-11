@@ -74,7 +74,16 @@ export const SubmittedCode = ({ task, ru }) => {
     );
 };
 
-const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview, submitting, retrying, lang }) => {
+// The day the teacher closed the team, in the reader's language.
+const closedDate = (iso, ru) => {
+    try {
+        return new Date(iso).toLocaleDateString(ru ? 'ru-RU' : 'uz-UZ');
+    } catch {
+        return iso;
+    }
+};
+
+const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview, submitting, retrying, lang, closed }) => {
     const ru = lang === 'ru';
     const [url, setUrl] = useState('');
     const [file, setFile] = useState(null);
@@ -149,7 +158,7 @@ const TaskCard = ({ task, isMine, isLead, onSubmit, onSubmitFile, onRetryReview,
                     )}
                 </div>
             )}
-            {isMine && task.status !== 'approved' && (
+            {isMine && task.status !== 'approved' && !closed && (
                 <div className="stp-submit-row">
                     <label className="stp-field-label" htmlFor={`stp-url-${task.id}`}><Link2 size={13} /> {ru ? 'Ссылка на GitHub' : 'GitHub havolasi'}</label>
                     <input
@@ -339,8 +348,10 @@ const StudentTeamProject = () => {
     // ratingSubmitted flips true only once every teammate is covered,
     // matching submitRatings' own all-or-nothing submit.
     const myTeamStatus = current?.my_team?.status;
+    // A team the teacher closed («Jamoani yopish») rates each other just like a finished one.
+    const myTeamClosed = !!current?.my_team?.closed_at;
     useEffect(() => {
-        if (!myTeamId || !(myTeamStatus === 'submitted' || myTeamStatus === 'reviewed')) return;
+        if (!myTeamId || !(myTeamStatus === 'submitted' || myTeamStatus === 'reviewed' || myTeamClosed)) return;
         let cancelled = false;
         (async () => {
             try {
@@ -365,7 +376,7 @@ const StudentTeamProject = () => {
             }
         })();
         return () => { cancelled = true; };
-    }, [myTeamId, myTeamStatus, meId, request]);
+    }, [myTeamId, myTeamStatus, myTeamClosed, meId, request]);
 
     useEffect(() => {
         try {
@@ -556,6 +567,14 @@ const StudentTeamProject = () => {
 
             {error && <div className="stp-error-banner" role="alert">{error}</div>}
 
+            {team.closed_at && (
+                <p className="stp-closed-notice" role="status">
+                    {ru
+                        ? `Команда закрыта учителем (${closedDate(team.closed_at, ru)}) — сдача закрыта. Ваши одобренные задачи засчитываются в сертификат.`
+                        : `Jamoa o'qituvchi tomonidan yopilgan (${closedDate(team.closed_at, ru)}) — topshirish yopiq. Tasdiqlangan vazifalaringiz sertifikatga hisoblanadi.`}
+                </p>
+            )}
+
             <TeamContractCard contract={team.shared_contract} ru={ru} />
             <UnmetLessons lessons={team.unmet_lessons} ru={ru} audience="student" />
 
@@ -625,6 +644,7 @@ const StudentTeamProject = () => {
                         onSubmitFile={submitTaskFile}
                         onRetryReview={retryReview}
                         lang={lang}
+                        closed={!!team.closed_at}
                     />
                 ))}
             </div>
@@ -639,7 +659,7 @@ const StudentTeamProject = () => {
                 </p>
             )}
 
-            {role === 'lead' && ((team.status !== 'submitted' && team.status !== 'reviewed') || team.can_refinalize) && (
+            {role === 'lead' && !team.closed_at && ((team.status !== 'submitted' && team.status !== 'reviewed') || team.can_refinalize) && (
                 <div className="stp-finalize">
                     <div className="stp-submit-row" style={{ width: '100%' }}>
                         <label className="stp-field-label" htmlFor="stp-final-url"><Link2 size={13} /> {ru ? 'Ссылка на GitHub итогового проекта' : "Yakuniy loyiha GitHub havolasi"}</label>
@@ -665,7 +685,7 @@ const StudentTeamProject = () => {
                 <p className="stp-muted">{ru ? 'Проект уже отправлен как финальный.' : 'Loyiha allaqachon yakuniy topshirildi.'}</p>
             )}
 
-            {(team.status === 'submitted' || team.status === 'reviewed') && (
+            {(team.status === 'submitted' || team.status === 'reviewed' || team.closed_at) && (
                 <PeerRatings
                     key={myRatingsLoaded ? 'hydrated' : 'loading'}
                     team={team}

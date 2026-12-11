@@ -338,7 +338,7 @@ const TeacherTeamProjectDetail = () => {
     useEffect(() => {
         if (!tp) return;
         const teamIds = tp.teams
-            .filter(t => t.status === 'submitted' || t.status === 'reviewed')
+            .filter(t => t.status === 'submitted' || t.status === 'reviewed' || t.closed_at)
             .map(t => t.id);
         if (teamIds.length === 0) return;
         (async () => {
@@ -647,7 +647,7 @@ const TeacherTeamProjectDetail = () => {
                         ))}
                     </div>
 
-                    {(team.status === 'submitted' || team.status === 'reviewed') && (
+                    {(team.status === 'submitted' || team.status === 'reviewed' || team.closed_at) && (
                         <PeerRatingsSection ratings={peerRatingsByTeam[team.id]} />
                     )}
 

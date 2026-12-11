@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Awaitable, Callable, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.course import Course
@@ -319,7 +319,9 @@ async def _check_peers(db, student_id):
         .join(TeamProjectTeam, TeamProjectPeerRating.team_id == TeamProjectTeam.id)
         .where(
             TeamProjectPeerRating.rated_student_id == student_id,
-            TeamProjectTeam.status.in_([TeamStatus.submitted, TeamStatus.reviewed]),
+            # finished: the final was submitted, or the teacher closed the team («Jamoani yopish»)
+            or_(TeamProjectTeam.status.in_([TeamStatus.submitted, TeamStatus.reviewed]),
+                TeamProjectTeam.closed_at.isnot(None)),
         )
     )).one()
     count, avg = row[0] or 0, float(row[1] or 0)

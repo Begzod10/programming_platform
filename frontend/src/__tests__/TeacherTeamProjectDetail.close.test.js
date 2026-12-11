@@ -83,17 +83,25 @@ test('Russian labels and confirm text', async () => {
   render(<TeacherTeamProjectDetail />);
   fireEvent.click(await screen.findByRole('button', { name: 'Закрыть команду' }));
   expect(window.confirm).toHaveBeenCalledWith(CONFIRM_RU);
+  expect(await screen.findByText(/^Закрыта:/)).toBeInTheDocument();
 });
 
-test('a closed or finalized team shows no close button', async () => {
+const peerRatingsShown = () => screen.findByRole('heading', { name: 'Jamoadoshlar bahosi' });
+
+test('a closed team shows the date instead of the button, and its peer ratings', async () => {
   routeRequests({ team: { closed_at: '2026-12-10T08:00:00Z' } });
-  const { unmount } = render(<TeacherTeamProjectDetail />);
+  render(<TeacherTeamProjectDetail />);
   expect(await screen.findByText(/^Yopilgan:/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Jamoani yopish' })).not.toBeInTheDocument();
-  unmount();
+  await waitFor(() => expect(mockRequest).toHaveBeenCalledWith(
+    'http://test/api/v1/team-projects/teams/11/peer-ratings', 'GET', null, {}));
+  expect(await peerRatingsShown()).toBeInTheDocument();
+});
 
+test('a finalized team shows no close button', async () => {
   routeRequests({ team: { status: 'submitted' } });
   render(<TeacherTeamProjectDetail />);
   await screen.findByText('Jamoa A');
   expect(screen.queryByRole('button', { name: 'Jamoani yopish' })).not.toBeInTheDocument();
+  expect(await peerRatingsShown()).toBeInTheDocument();
 });

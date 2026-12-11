@@ -50,6 +50,8 @@
 /* error */
 .stp-error-banner { padding:12px 16px; border-radius:12px; font-size:.86rem;
     color:#ffd9df; background:rgba(240,85,107,.12); border:1px solid rgba(240,85,107,.3); }
+.stp-closed-notice { margin:0; padding:12px 16px; border-radius:12px; font-size:.86rem;
+    color:#ffe8b8; background:rgba(245,180,60,.12); border:1px solid rgba(245,180,60,.3); }
 
 /* ── members ── */
 .stp-members { display:flex; flex-wrap:wrap; gap:10px; }
