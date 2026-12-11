@@ -66,6 +66,9 @@ class RequirementResult:
     # Every option of a requirement that needs ALL of its options (backends, CSS frameworks, AI providers):
     # [{"key", "label", "done"}], shown on the roadmap as one chip each.
     items: list = field(default_factory=list)
+    # Why a needed skill tag did not count (only on a requirement that is not done):
+    # [{"tag", "reason": "teammate_file" | "no_own_evidence", "task_title", "project_title"}].
+    dropped: list = field(default_factory=list)
 
 
 @dataclass
@@ -102,6 +105,44 @@ def _evidence(task, team, project) -> dict:
         "github_url": project.github_url if project else None,
         "date": _iso(task.reviewed_at or team.submitted_at or task.updated_at),
     }
+
+
+_DROP_REASONS = ("teammate_file", "no_own_evidence")
+_DETECTOR_TO_TAG = {"ci_config": "ci", "openapi_spec": "openapi"}
+
+
+def _drop_reasons(raw) -> dict:
+    """{certificate tag: reason} of one task's skills_json: the re-score's `dropped` map, plus the
+    `teammate_tags` (detector names) of a review under the own-file rule. Anything malformed is ignored."""
+    try:
+        data = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    tags = data.get("teammate_tags")
+    for tag in tags if isinstance(tags, list) else []:
+        if isinstance(tag, str):
+            out[_DETECTOR_TO_TAG.get(tag, tag)] = "teammate_file"
+    dropped = data.get("dropped")
+    for tag, reason in (dropped.items() if isinstance(dropped, dict) else []):
+        if isinstance(tag, str) and reason in _DROP_REASONS:
+            out[tag] = reason
+    return out
+
+
+def _dropped(rows, needed) -> list:
+    """Drop explanations for the `needed` tags over the qualifying rows, one per task and tag."""
+    out = []
+    for t, team, _ in rows:
+        reasons = _drop_reasons(t.skills_json)
+        confirmed = confirmed_skills(t.skills_json)
+        for tag in needed:
+            if tag in reasons and tag not in confirmed:
+                out.append({"tag": tag, "reason": reasons[tag], "task_title": t.title,
+                            "project_title": team.project_title})
+    return out
 
 
 async def _qualifying(db, student_id, layer=None):
@@ -197,12 +238,16 @@ def _all_skills_check(options):
     """Each option's skill tag confirmed in at least one qualifying task (not necessarily the same one)."""
     async def check(db, student_id):
         found = {}
-        for t, team, p in await _qualifying(db, student_id):
+        rows = await _qualifying(db, student_id)
+        for t, team, p in rows:
             confirmed = confirmed_skills(t.skills_json)
             for key, _ in options:
                 if key in confirmed:
                     found.setdefault(key, _evidence(t, team, p))
-        return _all_of(options, found)
+        res = _all_of(options, found)
+        if not res.done:
+            res.dropped = _dropped(rows, [k for k, _ in options if k not in found])
+        return res
     return check
 
 
@@ -213,14 +258,17 @@ async def _check_react_ts(db, student_id):
     """MIN_REACT_TS_PROJECTS qualifying tasks, each in a different team project, whose review confirmed
     both React and TypeScript."""
     seen, evidence = set(), []
-    for t, team, p in await _qualifying(db, student_id):
+    rows = await _qualifying(db, student_id)
+    for t, team, p in rows:
         if team.id in seen or not {"react", "typescript"} <= confirmed_skills(t.skills_json):
             continue
         seen.add(team.id)
         evidence.append(_evidence(t, team, p))
     n = len(evidence)
-    return RequirementResult(n >= MIN_REACT_TS_PROJECTS, f"{min(n, MIN_REACT_TS_PROJECTS)}/{MIN_REACT_TS_PROJECTS}",
-                             evidence[:MIN_REACT_TS_PROJECTS])
+    done = n >= MIN_REACT_TS_PROJECTS
+    return RequirementResult(done, f"{min(n, MIN_REACT_TS_PROJECTS)}/{MIN_REACT_TS_PROJECTS}",
+                             evidence[:MIN_REACT_TS_PROJECTS],
+                             dropped=[] if done else _dropped(rows, ("react", "typescript")))
 
 
 async def _check_peers(db, student_id):
@@ -256,10 +304,11 @@ def _skill_check(*needed: str):
     """One qualifying task (approved, Advanced, 85+, final accepted) whose review confirmed
     every skill in `needed` (see skill_signals)."""
     async def check(db, student_id):
-        for t, team, p in await _qualifying(db, student_id):
+        rows = await _qualifying(db, student_id)
+        for t, team, p in rows:
             if set(needed) <= confirmed_skills(t.skills_json):
                 return RequirementResult(True, f"1/{MIN_SKILL_TASKS}", [_evidence(t, team, p)])
-        return RequirementResult(False, f"0/{MIN_SKILL_TASKS}", [])
+        return RequirementResult(False, f"0/{MIN_SKILL_TASKS}", [], dropped=_dropped(rows, needed))
     return check
 
 
@@ -367,7 +416,7 @@ REQUIREMENTS: list[Requirement] = [
                 False, _skill_check("docker", "ci")),
     Requirement("git_workflow", "Git workflow: 2 ta PR, jamoadosh approve qilgan",
                 "Git workflow: 2 PR с approve от участника команды", False, _check_git_workflow),
-    Requirement("openapi", "OpenAPI / Postman (shartnomaning hamma endpointi)", "OpenAPI / Postman (все эндпоинты контракта)",
+    Requirement("openapi", "OpenAPI / Postman (o'z vazifangiz endpointlari)", "OpenAPI / Postman (эндпоинты вашей задачи)",
                 False, _skill_check("openapi")),
     Requirement("react_ts", "React + TypeScript: 2 ta loyiha", "React + TypeScript: 2 проекта", False, _check_react_ts),
     Requirement("ai", "AI: OpenAI, Groq, Gemini va Anthropic (kalit repoda emas)",
@@ -383,6 +432,12 @@ REQUIREMENTS: list[Requirement] = [
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
 
+async def docker_ci_done_by_student(db: AsyncSession, student_ids: list[int]) -> set[int]:
+    """The ids whose `docker_ci` requirement is already done (the planner rotates Docker + CI to the others)."""
+    check = _skill_check("docker", "ci")
+    return {sid for sid in student_ids if (await check(db, sid)).done}
+
+
 async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
     out = []
     for req in REQUIREMENTS:  # read at call time so tests can patch it
@@ -394,6 +449,7 @@ async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
             "key": req.key, "title_uz": req.title_uz, "title_ru": req.title_ru,
             "locked": req.locked, "done": bool(res.done) and not req.locked,
             "progress": res.progress, "evidence": res.evidence, "items": res.items, "teacher_check": req.teacher_check,
+            "dropped": [] if res.done else res.dropped,
         })
     return out
 

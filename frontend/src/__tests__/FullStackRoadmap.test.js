@@ -225,3 +225,42 @@ describe('requirements that need every option (items)', () => {
     expect(screen.getByText('Django')).toHaveAttribute('title', "Hali yo'q");
   });
 });
+
+test('explains under a not-done requirement why a skill tag did not count', async () => {
+  mockRequest.mockResolvedValue(me({ requirements: [
+    req({ key: 'tests', title_uz: 'Testlar', done: false, progress: '0/1', dropped: [
+      { tag: 'tests', reason: 'teammate_file', task_title: 'API routes', project_title: 'Shop' },
+      { tag: 'tests', reason: 'no_own_evidence', task_title: 'Cart page', project_title: 'Shop' },
+      { tag: 'ai_groq', reason: 'no_own_evidence', task_title: 'AI', project_title: 'Shop' },
+      { tag: 'mystery_tag', reason: 'no_own_evidence', task_title: 'Other', project_title: 'Shop' },
+    ] }),
+    req({ key: 'openapi', title_uz: 'OpenAPI', done: true, progress: '1/1', dropped: [
+      { tag: 'openapi', reason: 'teammate_file', task_title: 'Hidden', project_title: 'Shop' },
+    ] }),
+  ] }));
+  render(<FullStackRoadmap />);
+  expect(await screen.findByText("API routes: testlar fayli jamoadoshingizniki — o'z vazifangizda yozing")).toBeInTheDocument();
+  expect(screen.getByText("Cart page: testlar o'z fayllaringizda topilmadi")).toBeInTheDocument();
+  expect(screen.getByText("AI: Groq o'z fayllaringizda topilmadi")).toBeInTheDocument();
+  expect(screen.getByText("Other: mystery_tag o'z fayllaringizda topilmadi")).toBeInTheDocument();
+  expect(screen.queryByText(/Hidden/)).not.toBeInTheDocument();
+});
+
+test('drop explanations are in Russian when the language is ru', async () => {
+  localStorage.setItem('lang', 'ru');
+  try {
+    mockRequest.mockResolvedValue(me({ requirements: [
+      req({ key: 'docker_ci', title_ru: 'Docker + CI', done: false, progress: '0/1', dropped: [
+        { tag: 'ci', reason: 'teammate_file', task_title: 'API routes', project_title: 'Shop' },
+        { tag: 'docker', reason: 'no_own_evidence', task_title: 'API routes', project_title: 'Shop' },
+        { tag: 'tests', reason: 'no_own_evidence', task_title: 'Cart', project_title: 'Shop' },
+      ] }),
+    ] }));
+    render(<FullStackRoadmap />);
+    expect(await screen.findByText('API routes: файл CI принадлежит товарищу — напишите его в своей задаче')).toBeInTheDocument();
+    expect(screen.getByText('API routes: Docker — не найдено в ваших файлах')).toBeInTheDocument();
+    expect(screen.getByText('Cart: тесты — не найдено в ваших файлах')).toBeInTheDocument();
+  } finally {
+    localStorage.removeItem('lang');
+  }
+});
