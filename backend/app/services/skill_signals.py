@@ -16,6 +16,7 @@ The result is stored on the task as `skills_json`
 counts only `confirmed`.
 """
 import asyncio
+import fnmatch
 import json
 import logging
 import re
@@ -48,6 +49,8 @@ _PATH_RULES = {
     # TypeScript: real .ts/.tsx sources (not only .d.ts declarations) AND a tsconfig.json (checked in detect).
     "typescript": re.compile(r"(?<!\.d)\.tsx?$", re.I),
 }
+# One fetched file in a snapshot's content_text: "### <path>\n```\n<body>\n```" (blocks joined by blank lines).
+_BLOCK_RE = re.compile(r"^### (.+?)\n```\n(.*?)\n```", re.S | re.M)
 _TSCONFIG = re.compile(r"(^|/)tsconfig(\.[\w-]+)?\.json$", re.I)
 # An AI model call, per provider: an SDK import or dependency, or a request to the provider's API host.
 def _dep(name: str) -> str:
@@ -168,6 +171,51 @@ def secret_warnings(leaks: list[dict]) -> tuple[list[str], list[str]]:
 
 def _snapshot_paths(snapshot: dict) -> list[str]:
     return list(snapshot.get("all_paths") or snapshot.get("files_included") or [])
+
+
+def _norm(path) -> str:
+    return re.sub(r"^(\./)+", "", str(path).strip()).lstrip("/").lower()
+
+
+def _is_own(path: str, entries: list[str]) -> bool:
+    p = _norm(path)
+    base = p.rsplit("/", 1)[-1]
+    for e in entries:
+        if "*" in e:
+            if fnmatch.fnmatchcase(p, e) or fnmatch.fnmatchcase(p, "*/" + e):
+                return True
+        elif p == e or p.endswith("/" + e) or e.endswith("/" + p) or ("/" not in e and base == e):
+            return True
+    return False
+
+
+def match_own_paths(paths: Iterable, contract_files: Iterable) -> list[str]:
+    """The paths (in their order, as given) that belong to the task contract's `files`.
+    A path is own when, normalised (strip, no leading "./", lower-case), it equals a contract entry,
+    one ends with "/" + the other, or the basenames are equal and the entry has no directory part.
+    An entry with `*` is a glob (generated names: migrations, tests). Dependency/build dirs never match."""
+    entries = [e for e in (_norm(x) for x in (contract_files or []) if isinstance(x, str)) if e]
+    if not entries:
+        return []
+    return [p for p in _clean_paths(paths) if _is_own(p, entries)]
+
+
+def own_snapshot(snapshot: dict, contract_files: Iterable) -> dict:
+    """A copy of `snapshot` limited to the task's own files: all_paths, files_included and the
+    content_text blocks of own paths; spec_text only if the spec file is own. `repo_paths` keeps the
+    whole repo's path list (shared config there may *enable* a tag; own files must prove it)."""
+    repo_paths = _snapshot_paths(snapshot)
+    own_paths = match_own_paths(repo_paths, contract_files)
+    blocks = [m.group(0) for m in _BLOCK_RE.finditer(snapshot.get("content_text") or "")
+              if match_own_paths([m.group(1)], contract_files)]
+    return {
+        **snapshot,
+        "all_paths": own_paths,
+        "files_included": match_own_paths(snapshot.get("files_included") or [], contract_files),
+        "content_text": "\n\n".join(blocks),
+        "spec_text": snapshot.get("spec_text") if any(is_spec_path(p) for p in own_paths) else None,
+        "repo_paths": repo_paths,
+    }
 
 
 def _confirm_prompt(snapshot: dict, tags: list[str]) -> str:

@@ -18,7 +18,7 @@ from app.services.github_repo_service import (
     fetch_github_snapshot, fetch_zip_snapshot, parse_github_url,
 )
 from app.services.grok_ai_client import call_chain, parse_ai_json
-from app.services.skill_signals import evaluate_skills, repo_facts, secret_warnings
+from app.services.skill_signals import _BLOCK_RE, evaluate_skills, repo_facts, secret_warnings
 from app.utils.datetime_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -82,7 +82,6 @@ _VENDOR_FILE = re.compile(
     r"animate|swiper|fancybox|isotope|magnific|normalize|reset)[\w.-]*\.(js|css)$|(^|/)(vendor|vendors|node_modules|third[-_]party|plugins|templatemo[\w-]*)/)",
     re.I,
 )
-_BLOCK_RE = re.compile(r"^### (.+?)\n```\n(.*?)\n```", re.S | re.M)
 
 
 def _ext(name: str) -> str:
