@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
 import { useTranslation } from '../../i18n/useTranslation';
+import './CodeEditor.css';
 
 const CodeEditor = React.lazy(() => import('./CodeEditor'));
 

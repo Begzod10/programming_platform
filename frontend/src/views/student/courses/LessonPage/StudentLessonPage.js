@@ -11,6 +11,7 @@ import LessonVocabCard from './LessonVocabCard';
 import CelebrationOverlay from './CelebrationOverlay';
 import { Lock } from 'lucide-react';
 import { LessonFeedbackWidget } from './LessonFeedback';
+import ProjectEditor from './ProjectEditor';
 import { LessonProjectModal } from './LessonProjectModal';
 import { LessonContentBlocks } from './LessonContentBlocks';
 import LessonCompanion from './LessonCompanion';
@@ -160,6 +161,7 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
     const [zipFile, setZipFile] = useState(null);
     const [zipUploading, setZipUploading] = useState(false);
     const [zipMsg, setZipMsg] = useState('');
+    const [editorOpen, setEditorOpen] = useState(false);   // the «Brauzerda yozish» full-screen editor
     const [formErrors, setFormErrors] = useState({});
 
     // ── Anti-cheat tracking ──────────────────────────────────────────────────
@@ -435,7 +437,7 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
             } else if (/\/(username|your.?username|user|owner|имя_пользователя|ваш_логин|sizning_username|foydalanuvchi_nomi)\//i.test(url)) {
                 e.github_url = ru ? 'Пожалуйста, введите вашу реальную GitHub ссылку, а не пример' : "Iltimos, namunani emas, o'zingizning haqiqiy GitHub havolangizni kiriting";
             }
-        } else {
+        } else if (uploadMethod === 'zip') {
             if (!zipFile) {
                 e.zip = ru ? 'Выберите ZIP-файл' : 'ZIP-faylni tanlang';
             } else if (zipFile.size === 0) {
@@ -448,7 +450,9 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
         return !Object.keys(e).length;
     };
 
-    const handleProjectSubmit = async () => {
+    // `editor` = {files, telemetry} when the project was written in the in-browser editor.
+    const handleProjectSubmit = async (editor = null) => {
+        if (uploadMethod === 'editor' && !editor) { setEditorOpen(true); return; }
         if (!validateProject()) return;
 
         const elapsedSeconds = projectOpenedAtRef.current
@@ -479,8 +483,8 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
                     project_files: '',
                     lesson_id: lesson.id,
                     time_spent_seconds: elapsedSeconds,
-                    keystroke_count: keystrokeCountRef.current,
-                    paste_count: pasteCountRef.current,
+                    keystroke_count: keystrokeCountRef.current + (editor ? editor.telemetry.typed : 0),
+                    paste_count: pasteCountRef.current + (editor ? editor.telemetry.pasteEvents : 0),
                 }),
                 headers()
             );
@@ -510,10 +514,25 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
                 }
             }
 
-            // ZIP uploads already run the full AI review pipeline inside
-            // upload_project_zip_by_id; calling submit again would reset
-            // the AI-reviewed status back to "Submitted".
-            if (created?.id && uploadMethod !== 'zip') {
+            // Editor files: the server zips them and runs the same pipeline
+            // as a ZIP upload. On a refusal the project stays "Draft" (like a
+            // failed ZIP upload) and the editor stays open with the reason.
+            if (created?.id && editor) {
+                try {
+                    await request(`${API_URL}v1/project/${created.id}/submit-editor`, 'POST',
+                        JSON.stringify({files: editor.files}), headers());
+                } catch (err) {
+                    const data = err?.response?.data;
+                    setProjectError(data?.error?.message || data?.detail
+                        || (ru ? 'Проект не отправился. Попробуйте ещё раз.' : "Loyiha yuborilmadi. Qayta urinib ko'ring."));
+                    return;
+                }
+            }
+
+            // ZIP and editor uploads already run the full AI review pipeline
+            // inside upload_project_zip_by_id; calling submit again would
+            // reset the AI-reviewed status back to "Submitted".
+            if (created?.id && uploadMethod === 'github') {
                 await request(`${API_URL}v1/project/${created.id}/submit`, 'POST', null, headers());
             }
 
@@ -528,6 +547,7 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
             // The submit (or ZIP upload) just consumed one AI review — refresh
             // the budget so the button disables the moment the cap is reached.
             refreshAiQuota();
+            setEditorOpen(false);
             setProjectModal(false);
             // ── Code explanation step ────────────────────────────────────────
             if (created?.id) {
@@ -572,11 +592,13 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
         setUploadMethod(method);
         setFormErrors(e => ({...e, github_url: '', zip: ''}));
         if (method === 'github') setZipFile(null);
-        if (method === 'zip') setProjectForm(f => ({...f, github_url: ''}));
+        if (method !== 'github') setProjectForm(f => ({...f, github_url: ''}));
+        if (method === 'editor') setZipFile(null);
     };
 
     const closeProjectModal = () => {
         setProjectModal(false);
+        setEditorOpen(false);
         setProjectError('');
         setZipFile(null);
         setZipMsg('');
@@ -588,6 +610,7 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
         if (quotaExhausted) return true;
         if (projectSaving) return true;
         if (uploadMethod === 'github') return !projectForm.github_url.trim();
+        if (uploadMethod === 'editor') return false;   // the button opens the editor
         if (!zipFile) return true;
         if (zipFile.size === 0) return true;
         if (zipFile.size > 15 * 1024 * 1024) return true;
@@ -779,12 +802,23 @@ const StudentLessonPage = ({lesson, course, allLessons, onBack, onNavigate, onCo
                 projectError={projectError}
                 projectSaving={projectSaving}
                 isSubmitDisabled={isSubmitDisabled}
-                onSubmit={handleProjectSubmit}
+                onSubmit={() => handleProjectSubmit()}
+                onOpenEditor={() => { setProjectError(''); setEditorOpen(true); }}
                 quotaExhausted={quotaExhausted}
                 quotaMessage={quotaMessage}
                 keystrokeCountRef={keystrokeCountRef}
                 pasteCountRef={pasteCountRef}
             />
+
+            {editorOpen && (
+                <ProjectEditor
+                    lessonId={lesson.id}
+                    onClose={() => { setEditorOpen(false); setProjectError(''); }}
+                    onSubmit={(payload) => handleProjectSubmit(payload)}
+                    submitting={projectSaving}
+                    error={projectError}
+                />
+            )}
 
             {/* ── Code explanation modal ─────────────────────────────────── */}
             {explanationModal && ReactDOM.createPortal(

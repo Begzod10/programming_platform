@@ -48,6 +48,21 @@ const UploadMethodSelector = ({ method, onChange }) => {
             </span>
             {method === 'zip' && <span className="slp-method-check">✓</span>}
         </button>
+
+        <div className="slp-method-divider"><span>{ru ? 'или' : 'yoki'}</span></div>
+
+        <button
+            type="button"
+            className={`slp-method-btn ${method === 'editor' ? 'slp-method-active' : ''}`}
+            onClick={() => onChange('editor')}
+        >
+            <span className="slp-method-icon" aria-hidden="true">✍️</span>
+            <span className="slp-method-label">
+                <span className="slp-method-title">{ru ? 'Писать в браузере' : 'Brauzerda yozish'}</span>
+                <span className="slp-method-sub">{ru ? 'Код прямо с телефона — компьютер не нужен' : "Telefonda kod yozing — kompyuter shart emas"}</span>
+            </span>
+            {method === 'editor' && <span className="slp-method-check">✓</span>}
+        </button>
     </div>
     );
 };
@@ -158,6 +173,7 @@ export const LessonProjectModal = ({
     quotaMessage,
     keystrokeCountRef,
     pasteCountRef,
+    onOpenEditor,
 }) => {
     const { lang } = useTranslation();
     const ru = lang === 'ru';
@@ -218,6 +234,19 @@ export const LessonProjectModal = ({
                         </div>
                     </div>
 
+                    <div className={`slp-source-panel ${uploadMethod === 'editor' ? 'slp-source-panel-visible' : ''}`}>
+                        <div className="slp-modal-field">
+                            <p className="slp-editor-hint">
+                                {ru
+                                    ? 'index.html, style.css и script.js пишутся прямо здесь. Черновик сохраняется сам.'
+                                    : "index.html, style.css va script.js shu yerda yoziladi. Qoralama o'zi saqlanadi."}
+                            </p>
+                            <button type="button" className="slp-editor-open" onClick={onOpenEditor}>
+                                ✍️ {ru ? 'Открыть редактор' : 'Muharrirni ochish'}
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="slp-modal-field">
                         <label>
                             Live Demo URL
@@ -268,7 +297,9 @@ export const LessonProjectModal = ({
                         onClick={onSubmit}
                         disabled={isSubmitDisabled()}
                     >
-                        {projectSaving
+                        {uploadMethod === 'editor' && !projectSaving
+                            ? (ru ? '✍️ Открыть редактор' : '✍️ Muharrirni ochish')
+                            : projectSaving
                             ? <><span className="slp-btn-spin"/>{zipUploading ? (ru ? 'Загрузка ZIP...' : 'ZIP yuklanmoqda...') : (ru ? 'Отправка...' : 'Yuborilmoqda...')}</>
                             : (ru ? '🚀 Отправить проект' : '🚀 Loyihani yuborish')
                         }

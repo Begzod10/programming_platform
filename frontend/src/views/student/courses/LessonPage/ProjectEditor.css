@@ -1,0 +1,93 @@
+/* In-browser lesson-project editor — mobile first: one pane (code OR preview) at a time,
+   code and preview side by side from 900px. */
+.pe-root {
+    position: fixed; inset: 0; z-index: 100000; /* above the project modal (.slp-overlay 99999) */
+    display: flex; flex-direction: column;
+    height: 100vh; height: 100dvh;
+    background: var(--surface, #fff); color: var(--ink, #1a1a2e);
+    font-family: var(--font-ui, system-ui, sans-serif);
+}
+.pe-top {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px; background: var(--color-primary, #6c5ce7); color: #fff;
+}
+.pe-icon-btn {
+    background: rgba(255,255,255,0.15); border: 0; color: #fff; border-radius: 8px;
+    width: 36px; height: 36px; font-size: 18px; cursor: pointer;
+}
+.pe-title { font-weight: 700; font-size: 16px; flex: 1; min-width: 0; }
+.pe-save { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: rgba(255,255,255,0.18); }
+.pe-save-idle { display: none; }
+.pe-save-error { background: #fde68a; color: #92400e; }
+
+.pe-tabs {
+    display: flex; gap: 6px; padding: 8px 10px; overflow-x: auto;
+    background: rgba(128,128,128,0.08); border-bottom: 1px solid rgba(128,128,128,0.2);
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.pe-tab {
+    display: inline-flex; align-items: center; flex-shrink: 0;
+    border: 1px solid rgba(128,128,128,0.45); border-radius: 8px; background: transparent; color: inherit;
+}
+.pe-tab button { background: none; border: 0; padding: 7px 10px; font-size: 13px; cursor: pointer; color: inherit; }
+.pe-tab-active { background: var(--color-primary, #6c5ce7); border-color: var(--color-primary, #6c5ce7); color: #fff; }
+.pe-tab .pe-tab-x { padding: 7px 8px 7px 0; font-size: 16px; line-height: 1; }
+.pe-add {
+    flex-shrink: 0; border: 1px dashed rgba(128,128,128,0.6); background: none; border-radius: 8px;
+    padding: 6px 12px; font-size: 14px; cursor: pointer; color: inherit;
+}
+.pe-addrow { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
+.pe-addrow input {
+    flex: 1; min-width: 0; font-size: 16px; /* 16px stops iOS zooming in */
+    padding: 8px 10px; border: 1px solid rgba(0,0,0,0.2); border-radius: 8px;
+}
+.pe-addrow button {
+    padding: 8px 14px; border: 0; border-radius: 8px; color: #fff;
+    background: var(--color-primary, #6c5ce7); font-weight: 600;
+}
+.pe-err { color: #dc2626; font-size: 12px; width: 100%; }
+
+.pe-toggle { display: flex; margin: 8px 10px; padding: 3px; border-radius: 10px; background: rgba(128,128,128,0.15); }
+.pe-toggle button {
+    flex: 1; padding: 8px; border: 0; border-radius: 8px; background: none;
+    font-weight: 600; font-size: 14px; color: inherit; opacity: 0.7; cursor: pointer;
+}
+.pe-toggle button.on { background: #fff; opacity: 1; box-shadow: 0 1px 3px rgba(0,0,0,0.15); color: #111; }
+
+.pe-body { flex: 1; min-height: 0; display: flex; }
+.pe-code, .pe-preview { flex: 1; min-width: 0; min-height: 0; }
+.pe-code { overflow: auto; background: #1e1e1e; }   /* matches the VS Code Dark+ editor: no light gaps */
+.pe-code > * { height: 100%; }           /* the CodeMirror wrapper fills the pane */
+.pe-code .code-editor, .pe-code .code-editor-loading { border: 0; border-radius: 0; }
+.pe-code .cm-editor { height: 100%; }
+.pe-view-code .pe-preview, .pe-view-preview .pe-code { display: none; }
+.pe-preview { display: flex; flex-direction: column; padding: 0 10px 10px; }
+.pe-preview iframe {
+    flex: 1; width: 100%; border: 2px dashed rgba(108,92,231,0.35); border-radius: 10px; background: #fff;
+}
+.pe-preview-note { font-size: 11px; opacity: 0.6; padding-top: 4px; }
+
+.pe-foot {
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    border-top: 1px solid rgba(0,0,0,0.08);
+}
+.pe-stat { flex: 1; font-size: 12px; opacity: 0.75; min-width: 0; }
+.pe-submit {
+    padding: 11px 18px; border: 0; border-radius: 10px; background: #16a34a; color: #fff;
+    font-weight: 700; font-size: 15px; cursor: pointer;
+}
+.pe-submit:disabled { opacity: 0.5; cursor: not-allowed; }
+.pe-error {
+    position: absolute; left: 12px; right: 12px; bottom: 70px;
+    padding: 10px 12px; border-radius: 10px; background: #fef2f2; color: #b91c1c;
+    border: 1px solid #fecaca; font-size: 13px;
+}
+.pe-loading { flex: 1; display: flex; align-items: center; justify-content: center; opacity: 0.7; }
+
+@media (min-width: 900px) {
+    .pe-toggle { display: none; }
+    .pe-view-code .pe-preview, .pe-view-preview .pe-code { display: flex; }
+    .pe-code { display: block !important; border-right: 1px solid rgba(0,0,0,0.08); }
+    .pe-preview { padding-top: 10px; }
+}
