@@ -741,6 +741,13 @@
     content: ''; flex: 1; height: 1px; background: var(--ink-06);
 }
 
+/* «Brauzerda yozish» panel */
+.slp-editor-hint { font-size: 13px; color: var(--ink-60); margin: 0 0 10px; }
+.slp-editor-open {
+    width: 100%; padding: 12px; border: 0; border-radius: var(--r-md, 10px);
+    background: var(--purple); color: #fff; font-weight: 700; font-size: 14px; cursor: pointer;
+}
+
 /* ═══════════════════════════════════════════════
    SOURCE PANELS (animated slide)
 ═══════════════════════════════════════════════ */

@@ -28,8 +28,14 @@ from app.services.github_repo_service import zip_bytes_have_code_file, zip_plain
 from app.services.integrity_check import PLAIN_TEXT_UPLOAD_MESSAGE
 from app.services.submission_cooldown import enforce_submission_cooldown
 
+import json
 import uuid
 from pathlib import Path
+from app.models.lesson_project_draft import LessonProjectDraft
+from app.services.editor_project import (
+    DEFAULT_FILES as DEFAULT_EDITOR_FILES, EditorFilesError, build_zip as build_editor_zip,
+    is_blank as editor_files_blank, validate_files as validate_editor_files,
+)
 from fastapi import UploadFile, File, Form
 from app.config import settings
 
@@ -148,6 +154,72 @@ async def get_my_projects(
 ):
     """Mening proyektlarim"""
     return await service.get_all_projects_by_student(student_id=current_student.id)
+
+
+# ── in-browser editor (lesson projects written on a phone) ──────────────────
+
+class EditorFile(BaseModel):
+    name: str = Field(..., max_length=60)
+    content: str
+
+
+class EditorDraftIn(BaseModel):
+    lesson_id: int
+    files: List[EditorFile] = Field(..., max_length=50)
+
+
+class EditorSubmitIn(BaseModel):
+    files: List[EditorFile] = Field(..., max_length=50)
+
+
+def _clean_editor_files(files: List[EditorFile]) -> list:
+    try:
+        return validate_editor_files([f.model_dump() for f in files])
+    except EditorFilesError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+async def _require_lesson(db: AsyncSession, lesson_id: int) -> None:
+    if (await db.execute(select(Lesson.id).where(Lesson.id == lesson_id))).scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Dars topilmadi!")
+
+
+@router.get("/editor-draft")
+async def get_editor_draft(
+        lesson_id: int = Query(...),
+        current_student: Student = Depends(get_current_student),
+        db: AsyncSession = Depends(get_db),
+):
+    """The student's editor draft for this lesson, or the starter files."""
+    await _require_lesson(db, lesson_id)
+    draft = (await db.execute(select(LessonProjectDraft).where(
+        LessonProjectDraft.student_id == current_student.id,
+        LessonProjectDraft.lesson_id == lesson_id,
+    ))).scalar_one_or_none()
+    if draft is None:
+        return {"lesson_id": lesson_id, "files": DEFAULT_EDITOR_FILES, "updated_at": None}
+    return {"lesson_id": lesson_id, "files": json.loads(draft.files_json), "updated_at": draft.updated_at}
+
+
+@router.put("/editor-draft")
+async def save_editor_draft(
+        payload: EditorDraftIn,
+        current_student: Student = Depends(get_current_student),
+        db: AsyncSession = Depends(get_db),
+):
+    files = _clean_editor_files(payload.files)
+    await _require_lesson(db, payload.lesson_id)
+    draft = (await db.execute(select(LessonProjectDraft).where(
+        LessonProjectDraft.student_id == current_student.id,
+        LessonProjectDraft.lesson_id == payload.lesson_id,
+    ))).scalar_one_or_none()
+    if draft is None:
+        draft = LessonProjectDraft(student_id=current_student.id, lesson_id=payload.lesson_id, files_json="[]")
+        db.add(draft)
+    draft.files_json = json.dumps(files, ensure_ascii=False)
+    draft.updated_at = utcnow()
+    await db.commit()
+    return {"lesson_id": payload.lesson_id, "updated_at": draft.updated_at}
 
 
 @router.post("/upload-zip")
@@ -651,12 +723,6 @@ async def upload_project_zip_by_id(
         db: AsyncSession = Depends(get_db),
         service: ProjectService = Depends(get_project_service),
 ):
-    import zipfile, io
-
-    # Excludes this project so a retry of a failed ZIP upload isn't blocked.
-    await enforce_submission_cooldown(
-        db, current_student.id, exclude_project_id=project_id)
-
     allowed_types = [
         "application/zip",
         "application/x-zip-compressed",
@@ -666,6 +732,19 @@ async def upload_project_zip_by_id(
         raise HTTPException(status_code=400, detail="Faqat ZIP fayl!")
 
     contents = await file.read()
+    return await _replace_project_zip(db, service, current_student, project_id, contents)
+
+
+async def _replace_project_zip(db: AsyncSession, service: ProjectService, current_student: Student,
+                               project_id: int, contents: bytes) -> dict:
+    """Shared core of /{id}/upload-zip and /{id}/submit-editor: check the ZIP,
+    store it as the project's file and run the AI review."""
+    import zipfile, io
+
+    # Excludes this project so a retry of a failed ZIP upload isn't blocked.
+    await enforce_submission_cooldown(
+        db, current_student.id, exclude_project_id=project_id)
+
     if len(contents) == 0:
         raise HTTPException(status_code=400, detail="ZIP fayl bo'sh!")
 
@@ -767,6 +846,27 @@ async def upload_project_zip_by_id(
             "feedback": ai_result.get("feedback") if ai_result.get("success") else None,
         }
     }
+
+
+@router.post("/{project_id}/submit-editor")
+async def submit_editor_project(
+        project_id: int,
+        payload: EditorSubmitIn,
+        current_student: Student = Depends(get_current_student),
+        db: AsyncSession = Depends(get_db),
+        service: ProjectService = Depends(get_project_service),
+):
+    """Submit files written in the in-browser editor: the server zips them and
+    sends the ZIP through the same path as /{id}/upload-zip."""
+    project = await service.get_project(project_id=project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Loyiha topilmadi!")
+    if project.student_id != current_student.id:
+        raise HTTPException(status_code=403, detail="Bu loyiha sizniki emas!")
+    files = _clean_editor_files(payload.files)
+    if editor_files_blank(files):
+        raise HTTPException(status_code=400, detail="Kod bo'sh — avval kod yozing / Код пустой — сначала напишите код")
+    return await _replace_project_zip(db, service, current_student, project_id, build_editor_zip(files))
 
 
 @router.get("/{project_id}/download-zip")
