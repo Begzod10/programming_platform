@@ -408,6 +408,9 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
         }
         for m in members
     ]
+    # What each member still misses for the Full Stack certificate: steers who gets which piece (never which
+    # technologies the team uses) and who builds Docker + CI.
+    await _attach_wants(db, members_summary)
 
     if blueprint:
         # Full Stack: a web team with an Advanced backend member also builds the AI endpoint; the AI provider,
@@ -510,9 +513,6 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     try:
         if blueprint:
             # Docker + CI goes to a member who has not had it confirmed yet (see docker_ci_owner_index).
-            done = await _docker_ci_done_safely(db, [m["student_id"] for m in members_summary])
-            for m in members_summary:
-                m["docker_ci_done"] = m["student_id"] in done
             augment_plan(plan, members_summary, blueprint)
         # A teacher-written project keeps the teacher's title; the AI's description summarises the plan.
         team.project_title = tp.title if custom and tp.title else plan["project_title"]
@@ -582,14 +582,23 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     await broadcast_project(db, team_project_id)
 
 
-async def _docker_ci_done_safely(db: AsyncSession, student_ids: list[int]) -> set[int]:
-    """Who already has Docker + CI confirmed; a failure here must not fail plan generation (-> nobody)."""
-    from app.services.fullstack_certificate import docker_ci_done_by_student
+async def _attach_wants(db: AsyncSession, members_summary: list[dict]) -> None:
+    """Sets each member's `wants` (sorted Full Stack gap tokens, see fullstack_gaps) and `docker_ci_done`.
+    A failure here must not fail plan generation: nobody wants anything and nobody counts as Docker + CI done."""
+    from app.services import fullstack_gaps
     try:
-        return await docker_ci_done_by_student(db, student_ids)
+        # a savepoint: a failed query here must not leave the session's transaction aborted
+        async with db.begin_nested():
+            wants = await fullstack_gaps.member_wants(db, [m["student_id"] for m in members_summary])
     except Exception as e:  # noqa: BLE001
-        logger.warning("[team-planner] docker_ci_done lookup failed: %s", e)
-        return set()
+        logger.warning("[team-planner] Full Stack gaps lookup failed: %s", e)
+        for m in members_summary:
+            m["wants"], m["docker_ci_done"] = [], False
+        return
+    for m in members_summary:
+        mine = wants.get(m["student_id"]) or set()
+        m["wants"] = sorted(mine)
+        m["docker_ci_done"] = "docker_ci" not in mine
 
 
 def _task_skill_area(task: dict) -> Optional[str]:

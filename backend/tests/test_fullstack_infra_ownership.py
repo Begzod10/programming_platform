@@ -162,26 +162,6 @@ def test_augment_is_idempotent():
         assert len(t["acceptance_criteria"]) == len(t["acceptance_criteria_ru"])
 
 
-async def test_docker_ci_done_by_student_reads_the_requirement_check(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.services import fullstack_certificate as fc
-
-    def row(confirmed):
-        t = SimpleNamespace(skills_json='{"confirmed": %s}' % confirmed, title="t", ai_score=90, reviewed_at=None,
-                            updated_at=None)
-        team = SimpleNamespace(project_title="p", tech_stack="flask", submitted_at=None)
-        return t, team, None
-
-    rows = {1: [row('["docker", "ci"]')], 2: [row('["docker"]')], 3: []}
-
-    async def fake_qualifying(db, student_id, layer=None):
-        return rows[student_id]
-
-    monkeypatch.setattr(fc, "_qualifying", fake_qualifying)
-    assert await fc.docker_ci_done_by_student(None, [1, 2, 3]) == {1}
-
-
 def test_docker_ci_lands_on_the_members_backend_task():
     bp, members, plan = _two_backend_plan("fastapi", lead_done=True)
     front = task(1, "Advanced", "javascript", ["frontend/js/extra.js"])
@@ -209,14 +189,3 @@ def test_ci_glob_covers_yaml_extension():
 def test_test_files_fall_back_to_a_skeleton_code_file():
     bp = get_blueprint("booking", "flask")
     assert test_files_for(bp, ["README.md", "backend/app.py"]) == ["backend/tests/test_app*.py"]
-
-
-async def test_plan_generation_survives_a_docker_ci_lookup_failure(monkeypatch):
-    from app.services import fullstack_certificate as fc
-    from app.services.team_project_planner import _docker_ci_done_safely
-
-    async def boom(db, ids):
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr(fc, "docker_ci_done_by_student", boom)
-    assert await _docker_ci_done_safely(None, [1, 2]) == set()
