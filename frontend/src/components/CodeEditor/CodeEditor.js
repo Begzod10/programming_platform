@@ -8,6 +8,8 @@ import { javascript } from '@codemirror/lang-javascript';
 import { python } from '@codemirror/lang-python';
 import { sql } from '@codemirror/lang-sql';
 import { json } from '@codemirror/lang-json';
+import { vscodeDark } from '@uiw/codemirror-theme-vscode';
+import './CodeEditor.css';
 
 const LANGUAGES = { html, css, javascript, python, sql, json };
 
@@ -44,10 +46,12 @@ export default function CodeEditor({ value, onChange, language = 'text', readOnl
             value={value}
             onChange={(v) => onChange && onChange(v)}
             extensions={extensions}
+            theme={vscodeDark}
+            className="code-editor"
             editable={!readOnly}
             readOnly={readOnly}
             minHeight={minHeight}
-            basicSetup={{ lineNumbers: true, foldGutter: false }}
+            basicSetup={{ lineNumbers: true, highlightActiveLine: true, highlightActiveLineGutter: true, foldGutter: false }}
         />
     );
 }

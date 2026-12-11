@@ -22,6 +22,7 @@ jest.mock('@codemirror/lang-javascript', () => ({ javascript: () => 'javascript-
 jest.mock('@codemirror/lang-python', () => ({ python: () => 'python-ext' }));
 jest.mock('@codemirror/lang-sql', () => ({ sql: () => 'sql-ext' }));
 jest.mock('@codemirror/lang-json', () => ({ json: () => 'json-ext' }));
+jest.mock('@uiw/codemirror-theme-vscode', () => ({ vscodeDark: 'vscode-dark-theme' }));
 
 import CodeEditor, { languageExtension, classifyChange } from '../components/CodeEditor/CodeEditor';
 
@@ -64,4 +65,12 @@ test('reports inserted characters per user change through onInsert', () => {
     onInsert.mockClear();
     listener({ docChanged: false, transactions: [tx('input.paste', 9)] });
     expect(onInsert).not.toHaveBeenCalled();
+});
+
+test('every editor uses the VS Code Dark+ theme with line numbers and the active line highlighted', () => {
+    render(<CodeEditor value="x" onChange={() => {}} language="python" />);
+    expect(mockLastProps.theme).toBe('vscode-dark-theme');
+    expect(mockLastProps.basicSetup).toEqual(expect.objectContaining({
+        lineNumbers: true, highlightActiveLine: true, highlightActiveLineGutter: true }));
+    expect(mockLastProps.className).toContain('code-editor');
 });

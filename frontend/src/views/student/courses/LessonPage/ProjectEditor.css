@@ -56,9 +56,10 @@
 
 .pe-body { flex: 1; min-height: 0; display: flex; }
 .pe-code, .pe-preview { flex: 1; min-width: 0; min-height: 0; }
-.pe-code { overflow: auto; }
+.pe-code { overflow: auto; background: #1e1e1e; }   /* matches the VS Code Dark+ editor: no light gaps */
 .pe-code > * { height: 100%; }           /* the CodeMirror wrapper fills the pane */
-.pe-code .cm-editor { height: 100%; font-size: 14px; }
+.pe-code .code-editor, .pe-code .code-editor-loading { border: 0; border-radius: 0; }
+.pe-code .cm-editor { height: 100%; }
 .pe-view-code .pe-preview, .pe-view-preview .pe-code { display: none; }
 .pe-preview { display: flex; flex-direction: column; padding: 0 10px 10px; }
 .pe-preview iframe {
