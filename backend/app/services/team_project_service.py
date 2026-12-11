@@ -354,6 +354,102 @@ async def create_team_project(
     return team_project
 
 
+MAX_CUSTOM_TEAM = 6
+
+
+async def _reachable_students(db: AsyncSession, teacher_id: int, student_ids: List[int]) -> list:
+    """The picked students, each of whom must belong to one of the teacher's groups or flows."""
+    requested_ids = set(student_ids)
+    reachable = teacher_student_ids_subquery(teacher_id)
+    allowed_ids = set((await db.execute(
+        select(reachable.c.student_id).where(reachable.c.student_id.in_(requested_ids))
+    )).scalars().all())
+    invalid_ids = requested_ids - allowed_ids
+    if invalid_ids:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Studentlar sizning guruhlaringizga tegishli emas: {sorted(invalid_ids)}",
+        )
+    return list((await db.execute(select(Student).where(Student.id.in_(requested_ids)))).scalars().all())
+
+
+async def create_custom_team_project(
+        db: AsyncSession, *, group_id: int, course_id: Optional[int], teacher_id: int, deadline_days: int,
+        student_ids: List[int], title: str, description: str, spec, lead_student_id: Optional[int] = None,
+) -> TeamProject:
+    """A teacher-written project: the picked students are ONE team; the stack follows the ticked technologies
+    (see team_project_custom). Several such teams may come from one group, but a student is never in two open
+    projects at once. The contract and tasks are generated in the background like any other team."""
+    from app.services.team_project_custom import CUSTOM_THEME, choose_stack, stacks_for_spec
+
+    if (await db.execute(select(Group.id).where(Group.id == group_id))).scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Guruh topilmadi")
+    students = await _reachable_students(db, teacher_id, student_ids)
+    if len(students) < 2:
+        raise HTTPException(status_code=400, detail="Jamoa tuzish uchun kamida 2 ta o'quvchi tanlanishi kerak")
+    if len(students) > MAX_CUSTOM_TEAM:
+        raise HTTPException(status_code=400,
+                            detail=f"Bitta jamoada ko'pi bilan {MAX_CUSTOM_TEAM} ta o'quvchi bo'lishi mumkin")
+    ids = [s.id for s in students]
+    if lead_student_id is not None and lead_student_id not in ids:
+        raise HTTPException(status_code=400, detail="Jamoa sardori tanlangan o'quvchilardan biri bo'lishi kerak")
+
+    busy = (await db.execute(
+        select(Student.full_name, Student.username)
+        .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
+        .join(TeamProjectTeam, TeamProjectTeam.id == TeamProjectMember.team_id)
+        .join(TeamProject, TeamProject.id == TeamProjectTeam.team_project_id)
+        .where(Student.id.in_(ids), TeamProject.status.in_(_OPEN_STATUSES), TeamProject.archived_at.is_(None))
+        .distinct()
+    )).all()
+    if busy:
+        names = ", ".join(sorted(full or user for full, user in busy))
+        raise HTTPException(status_code=400,
+                            detail=f"Bu o'quvchilar allaqachon faol jamoaviy loyihada: {names}")
+
+    profiles_by_id = {
+        p.student_id: p for p in await skill_profile_service.build_profiles_for_student_ids(db, ids)
+    }
+    skills_by_id = await build_skill_levels(db, ids)
+    history = await fullstack_history_by_student(db, ids)
+    stack = choose_stack(stacks_for_spec(spec), [skills_by_id[i] for i in ids],
+                         past=[history.get(i, set()) for i in ids])
+    lead_id = lead_student_id or _pick_lead(students, profiles_by_id)
+
+    team_project = TeamProject(
+        group_id=group_id, course_id=course_id, teacher_id=teacher_id, title=title, description=description,
+        team_size=len(students), deadline_days=deadline_days, spec_json=spec.model_dump_json(),
+    )
+    db.add(team_project)
+    await db.flush()
+    team = TeamProjectTeam(
+        team_project_id=team_project.id, name="Team 1", theme=CUSTOM_THEME, tech_stack=stack["key"],
+        project_title=title, project_description=description, unmet_lessons_json="[]",
+    )
+    db.add(team)
+    await db.flush()
+    for student in students:
+        profile = profiles_by_id.get(student.id)
+        db.add(TeamProjectMember(
+            team_id=team.id, student_id=student.id,
+            role=TeamRole.lead if student.id == lead_id else TeamRole.member,
+            level_at_assignment=(profile.current_level.value if profile else student.current_level.value),
+            skill_summary_at_assignment=(profile.summary if profile else ""),
+        ))
+    team.lead_student_id = lead_id
+    db.add(TeamProjectEvent(
+        team_project_id=team_project.id, team_id=team.id, event_type="team_formed",
+        payload_json=json.dumps({"member_ids": ids, "lead_student_id": lead_id, "theme": CUSTOM_THEME,
+                                 "tech_stack": team.tech_stack, "unmet_lessons": [], "custom": True}),
+    ))
+    await db.commit()
+    await db.refresh(team_project)
+
+    from app.services.team_project_planner import generate_plan_for_team_standalone
+    spawn_background_task(generate_plan_for_team_standalone(team.id))
+    return team_project
+
+
 async def _last_used_theme_and_stack(db: AsyncSession, teacher_id: int):
     """Most recent team this teacher formed, if any — used to bias the next
     assignment's first draw away from an immediate repeat (see _cycle_sample)."""

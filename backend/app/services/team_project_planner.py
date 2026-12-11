@@ -293,6 +293,46 @@ JAVOB FORMATI — faqat quyidagi JSON, boshqa hech narsa yozma (quyidagi bitta v
     return prompt
 
 
+def _with_brief(prompt: str, brief: Optional[str]) -> str:
+    """A teacher-written project: the teacher's own requirements right after the prompt's opening paragraph."""
+    if not brief:
+        return prompt
+    head, sep, rest = prompt.partition("\n\n")
+    block = f"O'QITUVCHI YOZGAN TALABLAR (loyiha aynan shularni bajarsin):\n{brief}"
+    return f"{head}\n\n{block}{sep}{rest}" if sep else f"{prompt}\n\n{block}"
+
+
+async def _custom_blueprint(team, title: str, description: str, member_count: int) -> Optional[dict]:
+    """The contract of a teacher-written project: the one stored on the team (regenerate keeps it), else written
+    by the AI from the description and validated by code (two repair rounds). None -> free-form planning."""
+    from app.services.team_project_blueprints import backend_family, frontend_family
+    from app.services.team_project_custom import (
+        CustomBlueprintInvalid, build_custom_blueprint, contract_prompt, contract_repair_prompt,
+    )
+    if team.shared_contract_json:
+        try:
+            return json.loads(team.shared_contract_json)
+        except ValueError:
+            pass
+    family, frontend = backend_family(team.tech_stack), frontend_family(team.tech_stack)
+    prompt = contract_prompt(title, description, family, frontend, member_count)
+    ask, parsed = prompt, None
+    for _ in range(1 + MAX_REPAIR_ROUNDS):
+        try:
+            _, parsed, _provider, _attempts = await call_chain(ask, max_tokens=3000, validator=parse_ai_json)
+            blueprint = build_custom_blueprint(parsed, family, frontend)
+        except CustomBlueprintInvalid as e:
+            ask = contract_repair_prompt(prompt, parsed, e.errors)
+            continue
+        except Exception as e:  # noqa: BLE001 — the AI chain is down: plan free-form (it will fail the same way)
+            logger.warning("[team-planner] team=%d custom contract failed: %s", team.id, e)
+            return None
+        team.shared_contract_json = json.dumps(blueprint)
+        return blueprint
+    logger.warning("[team-planner] team=%d custom contract still invalid after repairs", team.id)
+    return None
+
+
 async def generate_plan_for_team_standalone(team_id: int) -> None:
     """Entry point for background-task use (team_project_service.
     create_team_project) — opens its own DB session since the request's
@@ -340,13 +380,21 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     # whether someone has ever seen React) and the team's fixed API contract. A theme without
     # a blueprint falls back to the old free-form planning rather than failing the team.
     from app.services.team_project_blueprints import BlueprintMissing, get_blueprint
+    from app.services.team_project_custom import CUSTOM_THEME, apply_spec
     from app.services.team_project_skills import build_skill_levels
     skills = await build_skill_levels(db, [m.student_id for m in members])
-    try:
-        blueprint = get_blueprint(team.theme, team.tech_stack)
-    except BlueprintMissing:
-        logger.warning("[team-planner] team=%d no blueprint for %s/%s", team_id, team.theme, team.tech_stack)
-        blueprint = None
+    tp = team.team_project
+    spec = json.loads(tp.spec_json) if tp.spec_json else None
+    custom = team.theme == CUSTOM_THEME
+    brief = (tp.description or "").strip() if custom else None
+    if custom:
+        blueprint = await _custom_blueprint(team, tp.title or "Jamoaviy loyiha", brief or "", len(members))
+    else:
+        try:
+            blueprint = get_blueprint(team.theme, team.tech_stack)
+        except BlueprintMissing:
+            logger.warning("[team-planner] team=%d no blueprint for %s/%s", team_id, team.theme, team.tech_stack)
+            blueprint = None
 
     members_summary = [
         {
@@ -367,13 +415,17 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
         from app.services.team_project_blueprints import add_ai_feature, add_css_framework, add_userbot_feature
         from app.services.team_project_service import fullstack_history_by_student
         history = await fullstack_history_by_student(db, [m.student_id for m in members], exclude_team_id=team_id)
-        blueprint = add_ai_feature(blueprint, members_summary, history)
-        blueprint = add_css_framework(blueprint, members_summary, history)
-        blueprint = add_userbot_feature(blueprint, members_summary, history)
+        if spec is not None:
+            # Teacher-written project: the ticked technologies instead of the automatic choice.
+            blueprint = apply_spec(blueprint, spec, members_summary, history)
+        else:
+            blueprint = add_ai_feature(blueprint, members_summary, history)
+            blueprint = add_css_framework(blueprint, members_summary, history)
+            blueprint = add_userbot_feature(blueprint, members_summary, history)
 
-    theme = THEMES_BY_KEY.get(team.theme, {"label": team.theme})
+    theme = THEMES_BY_KEY.get(team.theme) or {"label": (tp.title if custom and tp.title else team.theme)}
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack, {"frontend": team.tech_stack, "backend": ""})
-    prompt = _build_plan_prompt(theme.get("label", team.theme), stack, members_summary, blueprint)
+    prompt = _with_brief(_build_plan_prompt(theme.get("label", team.theme), stack, members_summary, blueprint), brief)
 
     # A plan already exists (e.g. the teacher saved a manual plan or another
     # generation finished while this one was queued) — never materialize a
@@ -401,7 +453,8 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
             except A.AssignmentImpossible as why:
                 logger.warning("[team-planner] team=%d no deterministic split (%s); free-form planning", team_id, why)
         if skeleton is not None:
-            prompt = A.build_text_prompt(theme.get("label", team.theme), stack, members_summary, blueprint, skeleton)
+            prompt = _with_brief(
+                A.build_text_prompt(theme.get("label", team.theme), stack, members_summary, blueprint, skeleton), brief)
             build_repair = A.build_text_repair_prompt
             to_plan = lambda parsed_: A.merge_texts(skeleton, parsed_)  # noqa: E731
         else:
@@ -457,7 +510,8 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     try:
         if blueprint:
             augment_plan(plan, members_summary, blueprint)
-        team.project_title = plan["project_title"]
+        # A teacher-written project keeps the teacher's title; the AI's description summarises the plan.
+        team.project_title = tp.title if custom and tp.title else plan["project_title"]
         team.project_description = plan["project_description"]
         team.ai_plan_json = json.dumps(plan)
         team.shared_contract_json = json.dumps(blueprint) if blueprint else None
@@ -807,22 +861,26 @@ def _tests_criteria(blueprint: dict) -> tuple[str, str]:
 
 
 def _augment_fullstack(task: dict, files: list[str], is_owner: bool, blueprint: dict, add) -> None:
-    if task.get("required_level") != "Advanced":
+    # Advanced tasks always; a teacher-written project can force Docker + CI and/or tests on any level
+    # (blueprint["force"], see team_project_custom.apply_spec).
+    advanced = task.get("required_level") == "Advanced"
+    force = blueprint.get("force") or {}
+    if not (advanced or force):
         return
     is_bot = blueprint.get("kind") == "bot"
     contract = task.setdefault("interface_contract", {})
-    if is_owner:
-        extra = list(_SKELETON_EXTRA_FILES) + ([] if is_bot else [_OPENAPI_FILE])
+    if is_owner and (advanced or force.get("docker_ci")):
+        extra = list(_SKELETON_EXTRA_FILES) + ([] if is_bot or not advanced else [_OPENAPI_FILE])
         owned = contract.setdefault("files", [])
         owned.extend(f for f in extra if f not in owned)
         add(task, *_DOCKER_CRITERIA)
         add(task, *_CI_CRITERIA)
-        if not is_bot:
+        if not is_bot and advanced:
             add(task, *_OPENAPI_CRITERIA)
     code_dirs = ("bot/",) if is_bot else ("backend/",)
-    if any(f.startswith(code_dirs) and f.endswith((".py", ".js")) for f in files):
+    if (advanced or force.get("tests")) and any(f.startswith(code_dirs) and f.endswith((".py", ".js")) for f in files):
         add(task, *_tests_criteria(blueprint))
-        if not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
+        if advanced and not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
             add(task, *_MIGRATION_CRITERIA)
 
 

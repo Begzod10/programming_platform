@@ -131,8 +131,9 @@ def lesson_needs(theme: str, family: str, frontend: str | None = None) -> dict:
     frontend (`frontend == "react_ts"`) has no lesson needs: the stack itself already requires the React and
     TypeScript courses, and the vanilla DOM lessons do not apply to it."""
     if family == "aiogram":
-        return {"frontend": [], "backend": list(_AIOGRAM_BASE) + list(BOT_THEME_DATA[theme]["needs"])}
-    t = _THEME_NEEDS[theme]
+        return {"frontend": [], "backend": list(_AIOGRAM_BASE) + list(BOT_THEME_DATA.get(theme, {}).get("needs", []))}
+    # A teacher-written ("custom") project has no theme of its own: the basic DOM / fetch lessons.
+    t = _THEME_NEEDS.get(theme, {"frontend": [_DOM, _FETCH, _DYNAMIC]})
     base = {"flask": _FLASK_BASE, "express": _EXPRESS_BASE, "django": _DJANGO_BASE, "fastapi": _FASTAPI_BASE}[family]
     front = [] if frontend == "react_ts" else list(t["frontend"])
     return {"frontend": front, "backend": list(base) + list(t.get(family, []))}
@@ -734,15 +735,19 @@ def _studied(members: list[dict], area: str) -> list[dict]:
     return [m for m in members if (m.get("area_levels") or {}).get(area, "Beginner") != "Beginner"]
 
 
-def add_css_framework(blueprint: dict, members: list[dict], history: Optional[dict] = None) -> dict:
+def add_css_framework(blueprint: dict, members: list[dict], history: Optional[dict] = None,
+                      tag: Optional[str] = None) -> dict:
     """A web blueprint plus the CSS framework its pages are styled with: one somebody in the team has studied,
     preferring the one most members have not had yet. Unchanged for a bot, when already set, or when nobody
-    studied any framework. Returns a new dict."""
+    studied any framework. `tag` (the teacher's own choice) skips the rotation. Returns a new dict."""
     from app.services.team_project_constants import CSS_FRAMEWORK_OPTIONS
     if blueprint.get("kind") == "bot" or "css_framework" in blueprint:
         return blueprint
-    eligible = [o for o in CSS_FRAMEWORK_OPTIONS if _studied(members, o["area"])]
-    choice = _lacking_first(CSS_FRAMEWORK_OPTIONS, eligible, members, history)
+    if tag:
+        choice = next((o for o in CSS_FRAMEWORK_OPTIONS if o["tag"] == tag), None)
+    else:
+        eligible = [o for o in CSS_FRAMEWORK_OPTIONS if _studied(members, o["area"])]
+        choice = _lacking_first(CSS_FRAMEWORK_OPTIONS, eligible, members, history)
     if choice is None:
         return blueprint
     bp = copy.deepcopy(blueprint)
@@ -754,42 +759,58 @@ USERBOT_FILE = "bot/userbot/client.py"
 _PYTHON_AREAS = ("aiogram", "python")
 
 
-def add_userbot_feature(blueprint: dict, members: list[dict], history: Optional[dict] = None) -> dict:
+def add_userbot_feature(blueprint: dict, members: list[dict], history: Optional[dict] = None,
+                        tag: Optional[str] = None) -> dict:
     """A bot blueprint plus one userbot piece (Telethon or Pyrogram): only when a member who studied that library
-    can also write the bot's Python, preferring the library most members have not had yet. Returns a new dict."""
+    can also write the bot's Python, preferring the library most members have not had yet. `tag` (the teacher's
+    own choice) adds that library even when nobody studied it (`forced`). Returns a new dict."""
     from app.services.team_project_constants import USERBOT_OPTIONS
     if blueprint.get("kind") != "bot" or "userbot" in blueprint:
         return blueprint
-    eligible = [o for o in USERBOT_OPTIONS
-                if any(any(_studied([m], a) for a in _PYTHON_AREAS) for m in _studied(members, o["area"]))]
-    choice = _lacking_first(USERBOT_OPTIONS, eligible, members, history)
+    if tag:
+        choice = next((o for o in USERBOT_OPTIONS if o["tag"] == tag), None)
+    else:
+        eligible = [o for o in USERBOT_OPTIONS
+                    if any(any(_studied([m], a) for a in _PYTHON_AREAS) for m in _studied(members, o["area"]))]
+        choice = _lacking_first(USERBOT_OPTIONS, eligible, members, history)
     if choice is None:
         return blueprint
     bp = copy.deepcopy(blueprint)
     bp["files"]["backend"].append(USERBOT_FILE)
     bp["userbot"] = {**choice, "file": USERBOT_FILE}
+    if tag:
+        bp["userbot"]["forced"] = True
     return bp
 
 
-def add_ai_feature(blueprint: dict, members: list[dict], history: Optional[dict] = None) -> dict:
+def add_ai_feature(blueprint: dict, members: list[dict], history: Optional[dict] = None, *,
+                   force: bool = False) -> dict:
     """The same blueprint plus the AI endpoint, its backend file and purpose — only for a web blueprint whose team
     has a member at Advanced in the backend's own course. The provider (OpenAI / Groq / Gemini / Anthropic) is the
     one those Advanced members have had least. Idempotent; returns a new dict, never mutates the input."""
     from app.services.team_project_constants import AI_PROVIDER_OPTIONS
-    if blueprint.get("kind") == "bot" or "ai" in blueprint or blueprint.get("theme") not in AI_PURPOSES:
+    purpose = AI_PURPOSES.get(blueprint.get("theme")) or blueprint.get("ai_purpose")
+    if blueprint.get("kind") == "bot" or "ai" in blueprint or not purpose:
         return blueprint
     areas = ai_owner_areas(blueprint)
     owners = [m for m in members if any((m.get("area_levels") or {}).get(a) == "Advanced" for a in areas)]
+    forced = False
     if not owners:
-        return blueprint
+        if not force:
+            return blueprint
+        # The teacher ticked AI: whoever studied the backend course at all, else the whole team.
+        owners = [m for m in members if any((m.get("area_levels") or {}).get(a, "Beginner") != "Beginner"
+                                            for a in areas)] or list(members)
+        forced = True
     provider = _lacking_first(AI_PROVIDER_OPTIONS, list(AI_PROVIDER_OPTIONS), owners, history)
     bp = copy.deepcopy(blueprint)
     family = bp["backend_family"]
-    purpose = AI_PURPOSES[bp["theme"]]
     bp["endpoints"].append(_ai_endpoint())
     bp["files"]["backend"].append(_AI_FILES[family])
     bp["ai"] = {"endpoint": AI_ENDPOINT_ID, "file": _AI_FILES[family], "areas": list(areas),
                 "purpose_uz": purpose["uz"], "purpose_ru": purpose["ru"],
                 "tag": provider["tag"], "provider_label": provider["label"],
                 "sdk": provider["sdk_js"] if family == "express" else provider["sdk_py"], "host": provider["host"]}
+    if forced:
+        bp["ai"]["forced"] = True
     return bp
