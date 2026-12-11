@@ -329,7 +329,7 @@ test('teammate warning in Russian and on the teacher drawer', async () => {
   try {
     mockRequest.mockResolvedValue(me({ requirements: [gitPending], teammates_without_github: noLogin }));
     render(<FullStackRoadmap studentId={7} />);
-    expect(await screen.findByText('У товарища нет логина GitHub: Ali Valiyev, Vali — он не сможет сделать approve'))
+    expect(await screen.findByText('У товарищей нет логина GitHub: Ali Valiyev, Vali — они не смогут сделать approve'))
       .toBeInTheDocument();
   } finally {
     localStorage.removeItem('lang');
@@ -342,4 +342,17 @@ test('no teammate warning once git workflow is done', async () => {
   render(<FullStackRoadmap />);
   await screen.findByText('Git workflow');
   expect(screen.queryByText(/Jamoadoshda GitHub login/)).not.toBeInTheDocument();
+});
+
+test('teammate warning in Russian is singular for one name', async () => {
+  localStorage.setItem('lang', 'ru');
+  try {
+    mockRequest.mockResolvedValue(me({ requirements: [gitPending],
+      teammates_without_github: [{ project_title: 'Shop', names: ['Vali'] }] }));
+    render(<FullStackRoadmap />);
+    expect(await screen.findByText('У товарища нет логина GitHub: Vali — он не сможет сделать approve'))
+      .toBeInTheDocument();
+  } finally {
+    localStorage.removeItem('lang');
+  }
 });

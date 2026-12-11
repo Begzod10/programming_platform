@@ -159,9 +159,10 @@ const TeammatesWithoutGithub = ({ teams, ru }) => (
             <p key={i}>
                 ⚠️ {t.project_title && <span className="fsr-muted">{t.project_title}:</span>}{' '}
                 <span>
-                    {ru
-                        ? `У товарища нет логина GitHub: ${t.names.join(', ')} — он не сможет сделать approve`
-                        : `Jamoadoshda GitHub login yo'q: ${t.names.join(', ')} — ular approve qila olmaydi`}
+                    {!ru ? `Jamoadoshda GitHub login yo'q: ${t.names.join(', ')} — ular approve qila olmaydi`
+                        : t.names.length > 1
+                            ? `У товарищей нет логина GitHub: ${t.names.join(', ')} — они не смогут сделать approve`
+                            : `У товарища нет логина GitHub: ${t.names.join(', ')} — он не сможет сделать approve`}
                 </span>
             </p>
         ))}

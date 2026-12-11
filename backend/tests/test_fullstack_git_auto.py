@@ -68,13 +68,24 @@ async def test_team_job_never_raises(async_client, db_session):
 
 
 async def test_roadmap_lists_teammates_without_github(async_client, db_session):
+    """A team is listed only when NO teammate has a login: then nobody can approve the student's PRs."""
     s, h, mate, nologin, t, _ = await _setup(async_client, db_session)
-    team = await make_team(db_session, teacher_id=t, students=[s, mate, nologin], lead_id=s, tasks=[])
-    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[])   # everyone has a login
-    row = (await db_session.execute(select(Student).where(Student.id == nologin))).scalar_one()
-    name = row.full_name or row.username
+    nologin2, _ = await _user(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s, nologin, nologin2], lead_id=s, tasks=[])
+    await make_team(db_session, teacher_id=t, students=[s, mate, nologin], lead_id=s, tasks=[])  # mate can approve
+    names = []
+    for sid in (nologin, nologin2):
+        row = (await db_session.execute(select(Student).where(Student.id == sid))).scalar_one()
+        names.append(row.full_name or row.username)
     body = (await async_client.get("/api/v1/fullstack/me", headers=h)).json()
-    assert body["teammates_without_github"] == [{"project_title": team.project_title, "names": [name]}]
+    assert body["teammates_without_github"] == [{"project_title": team.project_title, "names": names}]
+
+
+async def test_one_teammate_with_a_login_is_enough(async_client, db_session):
+    s, h, mate, nologin, t, _ = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s, mate, nologin], lead_id=s, tasks=[])
+    body = (await async_client.get("/api/v1/fullstack/me", headers=h)).json()
+    assert body["teammates_without_github"] == []
 
 
 async def test_teammates_without_github_skips_the_student_self(async_client, db_session):

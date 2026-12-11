@@ -91,19 +91,18 @@ async def _roadmap(db, student: Student) -> dict:
 
 
 async def _teammates_without_github(db, student_id) -> list[dict]:
-    """[{"project_title", "names"}] per finished team: teammates with no GitHub login cannot approve the
-    student's PRs ("Git workflow"). Display names only."""
+    """[{"project_title", "names"}] per finished team where NO teammate has a GitHub login: nobody there
+    can approve the student's PRs ("Git workflow"). One teammate with a login is enough. Display names only."""
     out = []
     for team, _final in await fc.qualifying_teams(db, student_id):
         rows = (await db.execute(
-            select(Student.full_name, Student.username)
+            select(Student.full_name, Student.username, Student.github_username)
             .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
-            .where(TeamProjectMember.team_id == team.id, Student.id != student_id,
-                   (Student.github_username.is_(None)) | (Student.github_username == ""))
+            .where(TeamProjectMember.team_id == team.id, Student.id != student_id)
             .order_by(Student.id)
         )).all()
-        if rows:
-            out.append({"project_title": team.project_title, "names": [fn or un for fn, un in rows]})
+        if rows and not any(login for _fn, _un, login in rows):
+            out.append({"project_title": team.project_title, "names": [fn or un for fn, un, _login in rows]})
     return out
 
 
