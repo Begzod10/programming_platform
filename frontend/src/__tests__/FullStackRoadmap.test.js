@@ -258,8 +258,8 @@ test('drop explanations are in Russian when the language is ru', async () => {
     ] }));
     render(<FullStackRoadmap />);
     expect(await screen.findByText('API routes: файл CI принадлежит товарищу — напишите его в своей задаче')).toBeInTheDocument();
-    expect(screen.getByText('API routes: Docker не найден в ваших файлах')).toBeInTheDocument();
-    expect(screen.getByText('Cart: тесты не найден в ваших файлах')).toBeInTheDocument();
+    expect(screen.getByText('API routes: Docker — не найдено в ваших файлах')).toBeInTheDocument();
+    expect(screen.getByText('Cart: тесты — не найдено в ваших файлах')).toBeInTheDocument();
   } finally {
     localStorage.removeItem('lang');
   }

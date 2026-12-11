@@ -196,7 +196,7 @@ def test_empty_contract_gives_empty_snapshot():
 
 **Interfaces:**
 - Produces: `RequirementResult.dropped: list = []` — for a requirement that is not done, `[{"tag", "reason", "task_title", "project_title"}]` from qualifying tasks whose `skills_json["dropped"]` holds a needed tag (or the `teammate_tags` of a review under the new rule, reason `"teammate_file"`). `compute_requirements` emits `"dropped"`.
-- Frontend: under a not-done requirement, one muted line per entry: reason `teammate_file` → UZ «{task_title}: {tag} fayli jamoadoshingizniki — o'z vazifangizda yozing», RU «{task_title}: файл {tag} принадлежит товарищу — напишите его в своей задаче»; `no_own_evidence` → UZ «{task_title}: {tag} o'z fayllaringizda topilmadi», RU «{task_title}: {tag} не найден в ваших файлах».
+- Frontend: under a not-done requirement, one muted line per entry: reason `teammate_file` → UZ «{task_title}: {tag} fayli jamoadoshingizniki — o'z vazifangizda yozing», RU «{task_title}: файл {tag} принадлежит товарищу — напишите его в своей задаче»; `no_own_evidence` → UZ «{task_title}: {tag} o'z fayllaringizda topilmadi», RU «{task_title}: {tag} — не найдено в ваших файлах».
 - [ ] **Step 1: Write failing tests:** backend `test_tests_requirement_lists_dropped_reason` (make_team task with `skills_json = {"confirmed": [], "dropped": {"tests": "teammate_file"}}` → requirement `tests` has `dropped[0]["reason"] == "teammate_file"`); frontend test renders the UZ line.
 - [ ] **Step 2–4:** FAIL → implement → PASS (`tests/test_fullstack_certificate_requirements.py tests/test_fullstack_me_stats.py` and the roadmap Jest file).
 - [ ] **Step 5: Commit** `feat(fullstack): roadmap explains dropped skill credit`.

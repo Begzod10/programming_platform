@@ -31,7 +31,7 @@ const droppedText = (d, ru) => {
             : `${d.task_title}: ${tag} fayli jamoadoshingizniki — o'z vazifangizda yozing`;
     }
     if (d.reason === 'no_own_evidence') {
-        return ru ? `${d.task_title}: ${tag} не найден в ваших файлах`
+        return ru ? `${d.task_title}: ${tag} — не найдено в ваших файлах`
             : `${d.task_title}: ${tag} o'z fayllaringizda topilmadi`;
     }
     return '';
