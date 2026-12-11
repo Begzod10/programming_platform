@@ -84,3 +84,53 @@ async def test_teammates_without_github_skips_the_student_self(async_client, db_
     await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[])
     body = (await async_client.get("/api/v1/fullstack/me", headers=h)).json()
     assert body["teammates_without_github"] == []
+
+
+# ── fix round 1 ──────────────────────────────────────────────────────────────
+
+async def test_a_github_error_never_lowers_the_cached_result(async_client, db_session):
+    s, h, mate, _, t, _ = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[])
+    me = (await db_session.execute(select(Student).where(Student.id == s))).scalar_one()
+    with patch.object(gwc, "check_repo_prs", new=AsyncMock(return_value={"error": None, "prs": [_pr(1), _pr(2)]})):
+        await fc.refresh_git_checks(db_session, me)
+    assert _req(await fc.compute_requirements(db_session, s))["done"] is True
+    # GitHub answers 403 (rate limit), then a fetch breaks halfway with one PR read
+    for answer in ({"error": "GitHub javob bermadi (403)", "prs": []},
+                   {"error": "GitHub bilan bog'lanib bo'lmadi", "prs": [_pr(2)]}):
+        with patch.object(gwc, "check_repo_prs", new=AsyncMock(return_value=answer)):
+            out = await fc.refresh_git_checks(db_session, me)
+        assert out[0]["error"] == answer["error"]
+        req = _req(await fc.compute_requirements(db_session, s))
+        assert req["done"] is True and req["progress"] == "2/2"
+
+
+async def test_refresh_only_one_team(async_client, db_session):
+    s, h, mate, _, t, _ = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[])
+    two = await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[])
+    me = (await db_session.execute(select(Student).where(Student.id == s))).scalar_one()
+    check = AsyncMock(return_value={"error": None, "prs": []})
+    with patch.object(gwc, "check_repo_prs", new=check):
+        out = await fc.refresh_git_checks(db_session, me, only_team_id=two.id)
+    assert check.await_count == 1 and [o["team_id"] for o in out] == [two.id]
+    with patch.object(gwc, "check_repo_prs", new=check):
+        assert len(await fc.refresh_git_checks(db_session, me)) == 2      # the manual button: every team
+
+
+async def test_team_job_refreshes_only_the_finalized_team_and_commits_per_member(async_client, db_session):
+    s, _h, mate, nologin, t, _ = await _setup(async_client, db_session)
+    team = await make_team(db_session, teacher_id=t, students=[s, mate, nologin], lead_id=s, tasks=[])
+    team_id = team.id
+    calls = []
+
+    async def fake(db, student, only_team_id=None):
+        calls.append((student.id, only_team_id, db.in_transaction()))   # no commit of its own
+
+    with patch.object(fc, "refresh_git_checks", new=fake):
+        await fc.refresh_git_checks_for_team(team_id)
+    assert calls == [(s, team_id, False), (mate, team_id, False)]
+
+
+def _req(reqs):
+    return next(r for r in reqs if r["key"] == "git_workflow")
