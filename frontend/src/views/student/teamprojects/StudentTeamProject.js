@@ -347,11 +347,10 @@ const StudentTeamProject = () => {
     // with no signal ratings exist (see PeerRatings' initialRatings).
     // ratingSubmitted flips true only once every teammate is covered,
     // matching submitRatings' own all-or-nothing submit.
-    const myTeamStatus = current?.my_team?.status;
-    // A team the teacher closed («Jamoani yopish») rates each other just like a finished one.
-    const myTeamClosed = !!current?.my_team?.closed_at;
+    // Server-computed (TeamRead.finished): final submitted, teacher closed, or deadline passed.
+    const myTeamFinished = !!current?.my_team?.finished;
     useEffect(() => {
-        if (!myTeamId || !(myTeamStatus === 'submitted' || myTeamStatus === 'reviewed' || myTeamClosed)) return;
+        if (!myTeamId || !myTeamFinished) return;
         let cancelled = false;
         (async () => {
             try {
@@ -376,7 +375,7 @@ const StudentTeamProject = () => {
             }
         })();
         return () => { cancelled = true; };
-    }, [myTeamId, myTeamStatus, myTeamClosed, meId, request]);
+    }, [myTeamId, myTeamFinished, meId, request]);
 
     useEffect(() => {
         try {
@@ -397,6 +396,8 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
+            // 409: the teacher closed the team meanwhile — reload so the closed notice replaces the form.
+            if (e?.response?.status === 409) await reload();
             setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
         } finally {
             setSubmittingId(null);
@@ -428,6 +429,8 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
+            // 409: the teacher closed the team meanwhile — reload so the closed notice replaces the form.
+            if (e?.response?.status === 409) await reload();
             setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось отправить задание' : "Vazifani topshirib bo'lmadi"));
         } finally {
             setSubmittingId(null);
@@ -463,6 +466,7 @@ const StudentTeamProject = () => {
             );
             await reload();
         } catch (e) {
+            if (e?.response?.status === 409) await reload();  // closed meanwhile (or already finalized)
             setError(getBackendErrorMessage(e, ru, ru ? 'Не удалось завершить проект' : "Loyihani yakunlab bo'lmadi"));
         } finally {
             setFinalizing(false);
@@ -570,8 +574,8 @@ const StudentTeamProject = () => {
             {team.closed_at && (
                 <p className="stp-closed-notice" role="status">
                     {ru
-                        ? `Команда закрыта учителем (${closedDate(team.closed_at, ru)}) — сдача закрыта. Ваши одобренные задачи засчитываются в сертификат.`
-                        : `Jamoa o'qituvchi tomonidan yopilgan (${closedDate(team.closed_at, ru)}) — topshirish yopiq. Tasdiqlangan vazifalaringiz sertifikatga hisoblanadi.`}
+                        ? `Команда закрыта учителем (${closedDate(team.closed_at, ru)}) — сдача закрыта. Ваши одобренные задачи уровня Advanced с оценкой 85+ засчитываются в сертификат.`
+                        : `Jamoa o'qituvchi tomonidan yopilgan (${closedDate(team.closed_at, ru)}) — topshirish yopiq. Advanced darajadagi, 85+ ball bilan tasdiqlangan vazifalaringiz sertifikatga hisoblanadi.`}
                 </p>
             )}
 
@@ -685,7 +689,7 @@ const StudentTeamProject = () => {
                 <p className="stp-muted">{ru ? 'Проект уже отправлен как финальный.' : 'Loyiha allaqachon yakuniy topshirildi.'}</p>
             )}
 
-            {(team.status === 'submitted' || team.status === 'reviewed' || team.closed_at) && (
+            {team.finished && (
                 <PeerRatings
                     key={myRatingsLoaded ? 'hydrated' : 'loading'}
                     team={team}

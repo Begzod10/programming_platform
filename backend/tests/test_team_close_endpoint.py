@@ -17,7 +17,7 @@ from tests.test_team_project_endpoints import (  # noqa: F401
     BASE, _other_teacher_headers, _team_with_task, two_teams_project,
 )
 
-CLOSED_DETAIL = "Jamoa yopilgan / Команда закрыта"
+CLOSED_DETAIL = "Jamoa yopilgan"  # plain Uzbek; the frontend maps it to Russian
 
 
 def _lead_headers(fx, team):
@@ -65,6 +65,7 @@ async def test_close_twice_is_409(async_client, db_session, two_teams_project):
     assert (await async_client.post(url, headers=fx["teacher_headers"])).status_code == 200
     second = await async_client.post(url, headers=fx["teacher_headers"])
     assert second.status_code == 409
+    assert second.json()["error"]["message"] == CLOSED_DETAIL
 
 
 async def test_close_is_409_on_a_finalized_team(async_client, db_session, two_teams_project):
@@ -74,7 +75,9 @@ async def test_close_is_409_on_a_finalized_team(async_client, db_session, two_te
     for st in (TeamStatus.submitted, TeamStatus.reviewed):
         team.status = st
         await db_session.commit()
-        assert (await async_client.post(url, headers=fx["teacher_headers"])).status_code == 409
+        resp = await async_client.post(url, headers=fx["teacher_headers"])
+        assert resp.status_code == 409
+        assert resp.json()["error"]["message"] == "Jamoa allaqachon yakunlangan"
     await db_session.refresh(team)
     assert team.closed_at is None
 
@@ -231,3 +234,63 @@ async def test_peer_rating_on_a_closed_team_is_accepted_and_counts_for_peers(
 
     req = next(x for x in await peers() if x["key"] == "peers")
     assert req["progress"] == "5.0 (1)"
+
+
+async def test_open_team_past_deadline_accepts_peer_rating_and_counts_for_peers(
+    async_client, db_session, two_teams_project,
+):
+    """A late team (deadline passed, no final, not closed) is finished for peer ratings, the same way
+    its approved tasks already count (see is_team_closed). Nothing gets blocked by the deadline."""
+    from app.services import fullstack_certificate as fc
+    fx = two_teams_project
+    team, task, rater_headers = await _team_with_task(
+        db_session, fx, status=TaskStatus.approved, deadline_at=utcnow() - timedelta(days=2))
+    assert team.status == TeamStatus.working and team.closed_at is None
+    other = next(s for s in await _team_members(db_session, team) if s != task.assigned_student_id)
+    r = await async_client.post(f"{BASE}/teams/{team.id}/peer-ratings",
+                                json=[{"rated_student_id": other, "score": 4}], headers=rater_headers)
+    assert r.status_code == 204, r.text
+    req = next(x for x in await fc.compute_requirements(db_session, other) if x["key"] == "peers")
+    assert req["progress"] == "4.0 (1)"
+
+
+async def test_open_team_before_deadline_still_refuses_peer_rating(async_client, db_session, two_teams_project):
+    fx = two_teams_project
+    team, task, rater_headers = await _team_with_task(
+        db_session, fx, status=TaskStatus.approved, deadline_at=utcnow() + timedelta(days=2))
+    other = next(s for s in await _team_members(db_session, team) if s != task.assigned_student_id)
+    r = await async_client.post(f"{BASE}/teams/{team.id}/peer-ratings",
+                                json=[{"rated_student_id": other, "score": 4}], headers=rater_headers)
+    assert r.status_code == 400, r.text
+
+
+async def test_team_read_finished_follows_final_close_and_deadline(async_client, db_session, two_teams_project):
+    """TeamRead.finished (server-computed) tells both frontends when peer ratings open."""
+    fx = two_teams_project
+    team, task, student_headers = await _team_with_task(
+        db_session, fx, status=TaskStatus.approved, deadline_at=utcnow() + timedelta(days=2))
+
+    async def finished():
+        teacher = await async_client.get(f"{BASE}/{fx['team_project_id']}", headers=fx["teacher_headers"])
+        assert teacher.status_code == 200, teacher.text
+        t = next(x for x in teacher.json()["teams"] if x["id"] == team.id)
+        mine = await async_client.get(f"{BASE}/my", headers=student_headers)
+        assert mine.status_code == 200, mine.text
+        m = next(x["my_team"] for x in mine.json() if x["my_team"]["id"] == team.id)
+        assert t["finished"] == m["finished"]
+        return t["finished"]
+
+    assert await finished() is False
+    task.deadline_at = utcnow() - timedelta(days=1)
+    await db_session.commit()
+    assert await finished() is True
+
+    task.deadline_at = utcnow() + timedelta(days=2)
+    team.closed_at = utcnow()
+    await db_session.commit()
+    assert await finished() is True
+
+    team.closed_at = None
+    team.status = TeamStatus.submitted
+    await db_session.commit()
+    assert await finished() is True

@@ -8,6 +8,7 @@ import { isStuckWithNoManualPlan } from './isStuckWithNoManualPlan';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { visibleTeams } from './visibleTeams';
 import { Avatar, TaskCard, fmtDate } from './TeacherTaskCard';
+import { localizeTeamProjectError } from '../../student/teamprojects/teamProjectErrors';
 import './TeacherTeamProjects.css';
 
 const STATUS_LABELS = {
@@ -338,7 +339,7 @@ const TeacherTeamProjectDetail = () => {
     useEffect(() => {
         if (!tp) return;
         const teamIds = tp.teams
-            .filter(t => t.status === 'submitted' || t.status === 'reviewed' || t.closed_at)
+            .filter(t => t.finished)  // server-computed: final submitted, closed, or deadline passed
             .map(t => t.id);
         if (teamIds.length === 0) return;
         (async () => {
@@ -437,14 +438,15 @@ const TeacherTeamProjectDetail = () => {
     const closeTeam = async (teamId) => {
         const ru = lang === 'ru';
         if (!window.confirm(ru
-            ? 'Закрыть команду? Одобренные задачи засчитаются в сертификат, остальные сдать будет нельзя.'
-            : 'Jamoa yopilsinmi? Tasdiqlangan vazifalar sertifikatga hisoblanadi, qolganlari topshirilmaydi.')) return;
+            ? 'Закрыть команду? Одобренные задачи уровня Advanced с оценкой 85+ засчитаются в сертификат, остальные сдать будет нельзя.'
+            : "Jamoa yopilsinmi? Advanced darajadagi, 85+ ball bilan tasdiqlangan vazifalar sertifikatga hisoblanadi, qolganlari topshirilmaydi.")) return;
         setDeleteError('');
         try {
             await request(`${API_URL}v1/team-projects/teams/${teamId}/close`, 'POST', null, headers());
             await reload();
         } catch (e) {
-            setDeleteError(extractErrorMessage(e) || (ru ? 'Не удалось закрыть команду' : "Jamoani yopib bo'lmadi"));
+            setDeleteError(localizeTeamProjectError(extractErrorMessage(e), ru)
+                || (ru ? 'Не удалось закрыть команду' : "Jamoani yopib bo'lmadi"));
         }
     };
 
@@ -597,7 +599,7 @@ const TeacherTeamProjectDetail = () => {
                                 Qo'lda reja tuzish
                             </button>
                         )}
-                        {team.tasks.length > 0 && team.status !== 'submitted' && team.status !== 'reviewed' && (
+                        {team.tasks.length > 0 && !team.closed_at && team.status !== 'submitted' && team.status !== 'reviewed' && (
                             <button className="ttd-btn ttd-btn--outline" onClick={() => extendDeadline(team.id)}>
                                 Muddatni uzaytirish
                             </button>
@@ -647,7 +649,7 @@ const TeacherTeamProjectDetail = () => {
                         ))}
                     </div>
 
-                    {(team.status === 'submitted' || team.status === 'reviewed' || team.closed_at) && (
+                    {team.finished && (
                         <PeerRatingsSection ratings={peerRatingsByTeam[team.id]} />
                     )}
 

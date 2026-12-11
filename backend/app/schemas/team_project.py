@@ -175,6 +175,9 @@ class TeamRead(BaseModel):
     generation_attempts: int = 0
     # Set when the teacher closed the team («Jamoani yopish»): submit/finalize are blocked from then on.
     closed_at: Optional[datetime] = None
+    # Server-computed: final submitted, teacher closed, or deadline passed — peer ratings open then.
+    # Blocks nothing (only closed_at blocks student submit/finalize).
+    finished: bool = False
     # The fixed API contract the team's pieces are built against (None for older teams).
     shared_contract: Optional[dict] = None
     # Lessons the team had not studied when the project was assigned (see blueprint `requires`).

@@ -24,11 +24,11 @@ jest.mock('../i18n/useTranslation', () => ({ useTranslation: () => ({ lang: mock
 
 import TeacherTeamProjectDetail from '../views/teacher/teamprojects/TeacherTeamProjectDetail';
 
-const CONFIRM_UZ = 'Jamoa yopilsinmi? Tasdiqlangan vazifalar sertifikatga hisoblanadi, qolganlari topshirilmaydi.';
-const CONFIRM_RU = 'Закрыть команду? Одобренные задачи засчитаются в сертификат, остальные сдать будет нельзя.';
+const CONFIRM_UZ = "Jamoa yopilsinmi? Advanced darajadagi, 85+ ball bilan tasdiqlangan vazifalar sertifikatga hisoblanadi, qolganlari topshirilmaydi.";
+const CONFIRM_RU = 'Закрыть команду? Одобренные задачи уровня Advanced с оценкой 85+ засчитаются в сертификат, остальные сдать будет нельзя.';
 
 const team = (over = {}) => ({
-  id: 11, name: 'Jamoa A', status: 'working', generation_attempts: 1, closed_at: null,
+  id: 11, name: 'Jamoa A', status: 'working', generation_attempts: 1, closed_at: null, finished: false,
   members: [{ student_id: 1, full_name: 'Aziz', role: 'lead', level_at_assignment: 'Advanced' }],
   tasks: [], unmet_lessons: [],
   ...over,
@@ -40,7 +40,7 @@ function routeRequests(state) {
   mockRequest.mockImplementation((url, method) => {
     if (url.endsWith('/v1/team-projects/3') && method === 'GET') return Promise.resolve(project(state.team));
     if (url.endsWith('/teams/11/close') && method === 'POST') {
-      state.team = { closed_at: '2026-12-11T10:00:00Z' };
+      state.team = { closed_at: '2026-12-11T10:00:00Z', finished: true };
       return Promise.resolve(team(state.team));
     }
     return Promise.resolve([]);
@@ -89,7 +89,7 @@ test('Russian labels and confirm text', async () => {
 const peerRatingsShown = () => screen.findByRole('heading', { name: 'Jamoadoshlar bahosi' });
 
 test('a closed team shows the date instead of the button, and its peer ratings', async () => {
-  routeRequests({ team: { closed_at: '2026-12-10T08:00:00Z' } });
+  routeRequests({ team: { closed_at: '2026-12-10T08:00:00Z', finished: true } });
   render(<TeacherTeamProjectDetail />);
   expect(await screen.findByText(/^Yopilgan:/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Jamoani yopish' })).not.toBeInTheDocument();
@@ -99,9 +99,43 @@ test('a closed team shows the date instead of the button, and its peer ratings',
 });
 
 test('a finalized team shows no close button', async () => {
-  routeRequests({ team: { status: 'submitted' } });
+  routeRequests({ team: { status: 'submitted', finished: true } });
   render(<TeacherTeamProjectDetail />);
   await screen.findByText('Jamoa A');
   expect(screen.queryByRole('button', { name: 'Jamoani yopish' })).not.toBeInTheDocument();
   expect(await peerRatingsShown()).toBeInTheDocument();
+});
+
+test('a late open team (server says finished) shows its peer ratings and keeps the close button', async () => {
+  routeRequests({ team: { finished: true } });
+  render(<TeacherTeamProjectDetail />);
+  expect(await screen.findByRole('button', { name: 'Jamoani yopish' })).toBeInTheDocument();
+  await waitFor(() => expect(mockRequest).toHaveBeenCalledWith(
+    'http://test/api/v1/team-projects/teams/11/peer-ratings', 'GET', null, {}));
+  expect(await peerRatingsShown()).toBeInTheDocument();
+});
+
+test('an open team before its deadline loads no peer ratings', async () => {
+  routeRequests({ team: {} });
+  render(<TeacherTeamProjectDetail />);
+  await screen.findByRole('button', { name: 'Jamoani yopish' });
+  expect(mockRequest.mock.calls.some(([url]) => url.endsWith('/peer-ratings'))).toBe(false);
+  expect(screen.queryByRole('heading', { name: 'Jamoadoshlar bahosi' })).not.toBeInTheDocument();
+});
+
+const TASK = {
+  id: 7, title: 'Login', description: 'D', status: 'approved', assigned_student_id: 1,
+  assigned_student_name: 'Aziz', acceptance_criteria: [], deadline_at: null,
+};
+
+test('«Muddatni uzaytirish» is hidden on a closed team and shown on an open one', async () => {
+  routeRequests({ team: { tasks: [TASK] } });
+  const { unmount } = render(<TeacherTeamProjectDetail />);
+  expect(await screen.findByRole('button', { name: 'Muddatni uzaytirish' })).toBeInTheDocument();
+  unmount();
+
+  routeRequests({ team: { tasks: [TASK], closed_at: '2026-12-10T08:00:00Z', finished: true } });
+  render(<TeacherTeamProjectDetail />);
+  await screen.findByText(/^Yopilgan:/);
+  expect(screen.queryByRole('button', { name: 'Muddatni uzaytirish' })).not.toBeInTheDocument();
 });
