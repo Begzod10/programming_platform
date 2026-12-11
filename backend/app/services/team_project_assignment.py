@@ -439,6 +439,9 @@ def merge_texts(skeleton: list[dict], parsed: dict | None) -> dict:
         text = by_index.get(t["assign_to_member_index"], {})
         merged = {**{k: text.get(k) for k in _TEXT_FIELDS}, **t}
         merged["interface_contract"] = dict(t["interface_contract"])
+        why = merged.pop("why", None)
+        if isinstance(why, dict) and (why.get("uz") or why.get("ru")):
+            merged["interface_contract"]["why"] = why     # saved with the task; the teacher card shows it
         tasks.append(merged)
     return {
         "project_title": str(parsed.get("project_title") or "Jamoaviy loyiha")[:300],

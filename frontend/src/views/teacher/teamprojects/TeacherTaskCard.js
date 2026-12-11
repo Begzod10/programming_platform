@@ -50,6 +50,14 @@ const avatarColors = (name) => {
     return AVATAR_COLORS[h % AVATAR_COLORS.length];
 };
 
+// Why the planner gave this member this piece ({uz, ru}, e.g. "backend: Django kerak"): what they still miss
+// for the Full Stack certificate. Tasks from the free-form AI path have none.
+export const taskWhy = (task, lang) => {
+    const why = task?.interface_contract?.why;
+    if (!why || typeof why !== 'object') return '';
+    return (lang === 'ru' && why.ru) || why.uz || why.ru || '';
+};
+
 export const Avatar = ({ name, size = 28 }) => {
     const [bg, fg] = avatarColors(name);
     return (
@@ -201,6 +209,7 @@ export const TaskCard = ({ task, members, allTasks, onReassign, onDelete, onRevi
     const dependsOn = (task.depends_on || []).filter(order => allTasks.some(t => t.order === order));
     const deadline = deadlineInfo(task.deadline_at, task.status);
     const others = members.filter(m => m.student_id !== task.assigned_student_id);
+    const why = taskWhy(task, lang);
 
     return (
         <article className={`ttd-card ttd-card--${task.status}`}>
@@ -222,6 +231,8 @@ export const TaskCard = ({ task, members, allTasks, onReassign, onDelete, onRevi
                     </span>
                 )}
             </div>
+
+            {why && <p className="ttd-card-why" title={lang === 'ru' ? 'Почему эта задача' : 'Nega bu vazifa'}>{why}</p>}
 
             <p className="ttd-card-desc">{pickLang(task, 'description', lang)}</p>
 

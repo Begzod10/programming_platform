@@ -175,9 +175,16 @@ def _member_area_table(members_summary: list[dict]) -> str:
         if not m.get("area_levels"):
             continue
         listed = ", ".join(f"{a}={lv}" for a, lv in areas.items()) or "hech qaysi soha (unga FAQAT html_css, required_level Beginner: sahifa markup'i yoki stil fayli)"
-        rows.append(f"- a'zo {i} ({m['full_name']}): {listed}")
+        wants = m.get("wants") or []
+        kerak = f" | Kerak: {', '.join(wants)}" if wants else ""
+        rows.append(f"- a'zo {i} ({m['full_name']}): {listed}{kerak}")
     if not rows:
         return ""
+    kerak_rule = (
+        "- «Kerak» — a'zoga Full Stack sertifikati uchun hali yetishmayotgan qismlar (family:<backend>, frontend, "
+        "css_*, ai_*, react_ts, db_design va h.k.). Darajasi yetsa, a'zoga shu qismni ber; loyihaning "
+        "texnologiyalarini O'ZGARTIRMA.\n"
+    ) if any(m.get("wants") for m in members_summary) else ""
     return (
         "\nA'ZOLAR VA ULAR OLA OLADIGAN SOHALAR (faqat kursi TUGATILGAN sohalar; vazifaning `skill_area` si shu ro'yxatdagi sohalardan bo'lsin):\n"
         + "\n".join(rows) + "\n"
@@ -186,6 +193,7 @@ def _member_area_table(members_summary: list[dict]) -> str:
         "- Faqat html_css kursini tugatgan a'zoga HTML/CSS fayllari (sahifa markup'i, stillar) ber; `.js`/`.py` fayllarni u olmasin.\n"
         "- Kuchsiz a'zoga ham hech bo'lmaganda bitta kichik fayl ber (masalan stil fayli yoki bitta sahifa) — vazifasiz a'zo qolmasin.\n"
         "- Qaysi a'zo biror kerakli sohani bilmasa, o'sha qismni boshqa a'zoga ber; o'ylab topilgan soha yozma.\n"
+        + kerak_rule
     )
 
 
