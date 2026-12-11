@@ -355,7 +355,7 @@ def _skill_check(*needed: str):
 
 
 async def qualifying_teams(db: AsyncSession, student_id: int):
-    """[(team, final_project)] the student was a member of, final accepted, with a GitHub repo."""
+    """[(team, final_project)] the student was a member of, final submitted (accepted or not), with a GitHub repo."""
     from app.models.team_project import TeamProjectMember
     rows = (await db.execute(
         select(TeamProjectTeam, Project)
@@ -363,8 +363,7 @@ async def qualifying_teams(db: AsyncSession, student_id: int):
         .join(TeamProjectMember, TeamProjectMember.team_id == TeamProjectTeam.id)
         .where(
             TeamProjectMember.student_id == student_id,
-            TeamProjectTeam.status == TeamStatus.reviewed,
-            Project.status == "Approved",
+            TeamProjectTeam.status.in_((TeamStatus.submitted, TeamStatus.reviewed)),
             Project.github_url.isnot(None),
         )
         .order_by(TeamProjectTeam.id)

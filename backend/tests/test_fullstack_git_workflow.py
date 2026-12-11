@@ -75,14 +75,31 @@ async def test_check_caches_results_and_requirement_counts_two_prs(async_client,
 async def test_one_pr_is_not_enough_and_unfinished_teams_are_skipped(async_client, db_session):
     s, h, mate, _, t, _ = await _setup(async_client, db_session)
     await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[])
+    # final not submitted yet (still integrating): skipped
     await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[],
-                    team_status=TeamStatus.submitted, final_status="Rejected")
+                    team_status=TeamStatus.integrating)
     check = AsyncMock(return_value={"error": None, "prs": [_pr(1)]})
     with patch.object(gwc, "check_repo_prs", new=check):
         await async_client.post(URL, headers=h)
     assert check.await_count == 1
     req = _req(await fc.compute_requirements(db_session, s))
     assert req["done"] is False and req["progress"] == "1/2"
+
+
+async def test_git_check_includes_submitted_rejected_final(async_client, db_session):
+    """The git source follows the submitted-final rule: a submitted final counts, accepted or not."""
+    s, h, mate, _, t, _ = await _setup(async_client, db_session)
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=s, tasks=[],
+                    team_status=TeamStatus.submitted, final_status="Rejected")
+    await make_team(db_session, teacher_id=t, students=[s, mate], lead_id=mate, tasks=[],
+                    team_status=TeamStatus.reviewed, final_status="Rejected")
+    assert len(await fc.qualifying_teams(db_session, s)) == 2
+    check = AsyncMock(side_effect=[{"error": None, "prs": [_pr(1)]}, {"error": None, "prs": [_pr(2)]}])
+    with patch.object(gwc, "check_repo_prs", new=check):
+        await async_client.post(URL, headers=h)
+    assert check.await_count == 2
+    req = _req(await fc.compute_requirements(db_session, s))
+    assert req["done"] is True and req["progress"] == "2/2"
 
 
 async def test_second_check_within_ten_minutes_is_refused(async_client, db_session):
