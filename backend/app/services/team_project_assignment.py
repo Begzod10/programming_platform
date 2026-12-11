@@ -104,6 +104,77 @@ def _endpoint_groups(blueprint: dict) -> dict[str, list[str]]:
     return groups
 
 
+# --- steering toward what each member still misses for the Full Stack certificate (PR 3) ------------------
+
+def _model_file(blueprint: dict) -> str | None:
+    from app.services.team_project_planner import _MIGRATIONS
+    return _MIGRATIONS.get(blueprint.get("backend_family"), (None, None))[0]
+
+
+def _wanted_tokens(member: dict, unit_file: str, blueprint: dict) -> list[tuple[int, list[str]]]:
+    """[(score, matched want tokens)] for one file: a backend piece for a member who still needs backend work or
+    this backend family; a frontend piece for one who needs frontend work or this team's CSS framework; React
+    code for React + TypeScript; the model file for database design. Bots steer nothing (their layer is "bot")."""
+    wants = set(member.get("wants") or ())
+    if not wants or blueprint.get("kind") == "bot":
+        return []
+    out = []
+    if _is_backend_file(unit_file):
+        toks = [t for t in ("backend", f"family:{blueprint.get('backend_family')}") if t in wants]
+        if toks:
+            out.append((2, toks))
+    if unit_file.startswith("frontend/"):
+        css = (blueprint.get("css_framework") or {}).get("tag")
+        toks = [t for t in ("frontend", css) if t and t in wants]
+        if toks:
+            out.append((2, toks))
+    if is_react_blueprint(blueprint) and is_react_code_file(unit_file) and "react_ts" in wants:
+        out.append((2, ["react_ts"]))
+    if unit_file == _model_file(blueprint) and "db_design" in wants:
+        out.append((1, ["db_design"]))
+    return out
+
+
+def want_score(member: dict, unit_file: str, blueprint: dict) -> int:
+    """How much `member` still needs the piece `unit_file` for the Full Stack certificate (0 = not at all)."""
+    return sum(score for score, _ in _wanted_tokens(member, unit_file, blueprint))
+
+
+def _why(member: dict, files: list[str], blueprint: dict) -> dict:
+    """{"uz", "ru"}: why this member got this piece, from the want tokens it matched ("" when none)."""
+    from app.services.fullstack_certificate import AI_PROVIDERS, BACKEND_FAMILIES, CSS_FRAMEWORKS
+    labels = dict(BACKEND_FAMILIES + CSS_FRAMEWORKS + AI_PROVIDERS)
+    matched: list[str] = []
+    for f in files:
+        for _, toks in _wanted_tokens(member, f, blueprint):
+            matched += [t for t in toks if t not in matched]
+    ai = blueprint.get("ai") or {}
+    if ai.get("file") in files and ai.get("tag") in set(member.get("wants") or ()):
+        matched.append(ai["tag"])
+    css = (blueprint.get("css_framework") or {}).get("tag")
+    family = f"family:{blueprint.get('backend_family')}"
+    uz, ru = [], []
+    for t in matched:
+        if t == "backend" and family in matched or t == "frontend" and css in matched:
+            continue      # the specific technology says it already
+        if t.startswith("family:"):
+            name = labels.get(t[len("family:"):], t)
+            uz.append(f"backend: {name} kerak"), ru.append(f"backend: нужен {name}")
+        elif t == "backend":
+            uz.append("backend loyihasi kerak"), ru.append("нужен backend-проект")
+        elif t == "frontend":
+            uz.append("frontend loyihasi kerak"), ru.append("нужен frontend-проект")
+        elif t == css:
+            uz.append(f"frontend: {labels.get(t, t)} kerak"), ru.append(f"frontend: нужен {labels.get(t, t)}")
+        elif t == "react_ts":
+            uz.append("React + TypeScript kerak"), ru.append("нужен React + TypeScript")
+        elif t == "db_design":
+            uz.append("ma'lumotlar bazasi dizayni kerak"), ru.append("нужен дизайн базы данных")
+        elif t == ai.get("tag"):
+            uz.append(f"AI: {labels.get(t, t)} kerak"), ru.append(f"AI: нужен {labels.get(t, t)}")
+    return {"uz": "; ".join(uz), "ru": "; ".join(ru)}
+
+
 def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     n = len(members)
     files = blueprint["files"]
@@ -136,7 +207,8 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
                        and _area_for(members[i], [ai["file"]], members, preferred) is not None]
         if not able_ai:
             raise AssignmentImpossible("nobody at Advanced can own the AI piece")
-        ai_owner = min(able_ai, key=lambda i: (i == owner, weight[i], i))
+        wanted_ai = ai.get("tag")
+        ai_owner = min(able_ai, key=lambda i: (wanted_ai not in (members[i].get("wants") or ()), i == owner, weight[i], i))
         held[ai_owner].append(ai["file"])
         weight[ai_owner] += 2
 
@@ -199,7 +271,10 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     for i in sorted((i for i in range(n) if not held[i]), key=rank):
         markup_only = all(a == "html_css" for a in _candidate_areas(members[i]))
         kinds = ["markup", "js", "backend"] if markup_only else ["backend", "js", "markup"]
-        pick = next((u for k in kinds for u in unassigned if u[0] == k and feasible(i, u[1])), None)
+        able_units = [u for u in unassigned if u[0] in kinds and feasible(i, u[1])]
+        # the piece the member still needs for the certificate first, then the usual kind order
+        pick = min(able_units, key=lambda u: (-want_score(members[i], u[1], blueprint), kinds.index(u[0]),
+                                              unassigned.index(u)), default=None)
         if pick is None:
             raise AssignmentImpossible(f"member {i} cannot take any piece")
         give(i, pick)
@@ -211,7 +286,7 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
             able = [i for i in able if i != ai_owner] or able   # keep the AI owner's task a backend task
         if not able:
             raise AssignmentImpossible(f"nobody can take {unit[1]}")
-        give(min(able, key=lambda i: (weight[i], -LEVELS.get(_level_in(members[i], _area_for(
+        give(min(able, key=lambda i: (-want_score(members[i], unit[1], blueprint), weight[i], -LEVELS.get(_level_in(members[i], _area_for(
             members[i], held[i] + [unit[1]], members, preferred)), 0), i)), unit)
 
     # Endpoints: bots tie flows to handler files by name; web teams share them among the backend holders.
@@ -257,6 +332,7 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
                                    "consumes": consumes, "skill_area": area},
             "depends_on": depends,
             "estimated_hours": max(2, min(14, round(1.5 * len(held[i]) + 0.5 * len(produces[i])))),
+            "why": _why(members[i], held[i], blueprint),
         })
     return tasks
 

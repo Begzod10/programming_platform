@@ -1,0 +1,102 @@
+"""PR 3: the deterministic split prefers giving each member a piece they still miss for the Full Stack
+certificate (`wants`), without changing the team's technologies or anyone's allowed level."""
+from app.services.team_project_assignment import assign_blueprint, want_score
+from app.services.team_project_blueprints import add_ai_feature, add_css_framework, get_blueprint
+from app.services.team_project_planner import validate_plan
+from tests.test_team_project_assignment import member, with_text
+
+
+def _files(task):
+    return task["interface_contract"]["files"]
+
+
+def _fullstack(i, wants=(), **extra):
+    m = member(i, django="Advanced", python="Advanced", javascript="Advanced", html_css="Advanced", **extra)
+    m["level"] = "Advanced"
+    m["wants"] = sorted(wants)
+    return m
+
+
+def test_want_score_by_piece():
+    bp = add_css_framework(get_blueprint("booking", "django"), [], tag="css_bootstrap")
+    m = {"wants": ["family:django", "css_bootstrap", "db_design"]}
+    assert want_score(m, "backend/api/views.py", bp) == 2
+    assert want_score(m, "backend/api/models.py", bp) == 3          # backend + the model file (db design)
+    assert want_score(m, "frontend/js/booking_form.js", bp) == 2    # the team's CSS framework
+    assert want_score({"wants": ["css_tailwind"]}, "frontend/js/booking_form.js", bp) == 0   # not this team's CSS
+    assert want_score({"wants": ["family:flask"]}, "backend/api/views.py", bp) == 0          # not this team's backend
+    assert want_score({}, "backend/api/views.py", bp) == 0
+
+
+def test_react_code_scores_for_react_ts():
+    bp = get_blueprint("booking", "react_fastapi")
+    react_file = next(f for f in bp["files"]["frontend"] if f.endswith(".tsx"))
+    assert want_score({"wants": ["react_ts"]}, react_file, bp) == 2
+    assert want_score({"wants": ["react_ts", "frontend"]}, react_file, bp) == 4
+
+
+def test_the_member_who_needs_django_gets_the_backend_and_the_one_who_needs_frontend_the_pages():
+    bp = get_blueprint("booking", "django")
+    lead = _fullstack(0)
+    a = _fullstack(1, wants=["family:django"])
+    b = _fullstack(2, wants=["frontend"])
+    tasks = assign_blueprint(bp, [lead, a, b])
+    assert validate_plan(with_text(tasks), [lead, a, b], require_level_match=True, blueprint=bp) == []
+    assert all(f.startswith("backend/") for f in _files(tasks[1]))
+    assert set(bp["files"]["backend"]) <= set(_files(tasks[1]))
+    assert all(f.startswith("frontend/") for f in _files(tasks[2]))
+    # swapped wants -> swapped pieces
+    a2, b2 = _fullstack(1, wants=["frontend"]), _fullstack(2, wants=["family:django"])
+    swapped = assign_blueprint(bp, [lead, a2, b2])
+    assert set(bp["files"]["backend"]) <= set(_files(swapped[2]))
+    assert all(f.startswith("frontend/") for f in _files(swapped[1]))
+
+
+def test_why_names_what_the_member_still_needs():
+    bp = get_blueprint("booking", "django")
+    tasks = assign_blueprint(bp, [_fullstack(0), _fullstack(1, wants=["family:django"]), _fullstack(2, wants=["frontend"])])
+    assert tasks[1]["why"] == {"uz": "backend: Django kerak", "ru": "backend: нужен Django"}
+    assert tasks[2]["why"] == {"uz": "frontend loyihasi kerak", "ru": "нужен frontend-проект"}
+    assert tasks[0]["why"] == {"uz": "", "ru": ""}
+
+
+def test_why_lists_css_and_db_design():
+    bp = add_css_framework(get_blueprint("booking", "django"), [], tag="css_tailwind")
+    tasks = assign_blueprint(bp, [_fullstack(0), _fullstack(1, wants=["db_design", "backend"]),
+                                  _fullstack(2, wants=["css_tailwind"])])
+    assert tasks[1]["why"]["uz"] == "backend loyihasi kerak; ma'lumotlar bazasi dizayni kerak"
+    assert tasks[1]["why"]["ru"] == "нужен backend-проект; нужен дизайн базы данных"
+    assert tasks[2]["why"] == {"uz": "frontend: Tailwind kerak", "ru": "frontend: нужен Tailwind"}
+
+
+def test_a_beginner_never_gets_work_it_could_not_take_before():
+    bp = get_blueprint("booking", "django")
+    weak = member(2, html_css="Intermediate")
+    weak["wants"] = ["backend", "family:django", "db_design"]
+    members = [_fullstack(0), _fullstack(1), weak]
+    tasks = assign_blueprint(bp, members)
+    assert all(f.endswith((".html", ".css")) for f in _files(tasks[2]))
+    assert tasks[2]["required_level"] == "Intermediate"
+    assert validate_plan(with_text(tasks), members, require_level_match=True, blueprint=bp) == []
+    assert tasks[2]["why"] == {"uz": "", "ru": ""}
+
+
+def test_without_wants_the_split_is_unchanged():
+    bp = get_blueprint("booking", "django")
+    plain = [_fullstack(i) for i in range(3)]
+    for m in plain:
+        del m["wants"]
+    empty = [_fullstack(i) for i in range(3)]
+    strip = lambda ts: [{k: v for k, v in t.items() if k != "why"} for t in ts]  # noqa: E731
+    assert strip(assign_blueprint(bp, plain)) == strip(assign_blueprint(bp, empty))
+
+
+def test_the_ai_piece_prefers_the_member_who_needs_that_provider():
+    members = [_fullstack(0), _fullstack(1), _fullstack(2)]
+    bp = add_ai_feature(get_blueprint("booking", "django"), members)
+    tag, label = bp["ai"]["tag"], bp["ai"]["provider_label"]
+    members[2]["wants"] = [tag]
+    tasks = assign_blueprint(bp, members)
+    assert bp["ai"]["file"] in _files(tasks[2])
+    assert tasks[2]["why"] == {"uz": f"AI: {label} kerak", "ru": f"AI: нужен {label}"}
+    assert validate_plan(with_text(tasks), members, require_level_match=True, blueprint=bp) == []
