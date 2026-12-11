@@ -509,6 +509,11 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     team_project_id = team.team_project_id
     try:
         if blueprint:
+            # Docker + CI goes to a member who has not had it confirmed yet (see docker_ci_owner_index).
+            from app.services.fullstack_certificate import docker_ci_done_by_student
+            done = await docker_ci_done_by_student(db, [m["student_id"] for m in members_summary])
+            for m in members_summary:
+                m["docker_ci_done"] = m["student_id"] in done
             augment_plan(plan, members_summary, blueprint)
         # A teacher-written project keeps the teacher's title; the AI's description summarises the plan.
         team.project_title = tp.title if custom and tp.title else plan["project_title"]
@@ -761,7 +766,9 @@ _MOCK_CRITERIA = (
 # Full Stack certificate (phase 2): Advanced work also proves Docker + CI, an OpenAPI contract,
 # automated tests and DB migrations. Only for `required_level == "Advanced"` tasks — the certificate
 # counts nothing else, and Beginner/Intermediate pieces stay as hard as before.
-_SKELETON_EXTRA_FILES = ("Dockerfile", ".github/workflows/ci.yml")
+# Infra files are listed in the contract `files` of the task that owns them, so the review credits each
+# student only for their own files (globs: generated names of tests and migrations).
+INFRA_DOCKER_CI = ("Dockerfile", "docker-compose.yml", ".github/workflows/*.yml")
 _OPENAPI_FILE = "openapi.yaml"
 _DOCKER_CRITERIA = (
     "Dockerfile bog'liqliklarni o'rnatadi va server (bot)ni ishga tushirish buyrug'i (CMD) bor",
@@ -772,8 +779,8 @@ _CI_CRITERIA = (
     ".github/workflows/ci.yml при каждом push устанавливает зависимости и запускает тесты",
 )
 _OPENAPI_CRITERIA = (
-    "openapi.yaml (OpenAPI 3) shartnomadagi BARCHA endpointlarni (method + path, so'rov va javob shakli) tavsiflaydi",
-    "openapi.yaml (OpenAPI 3) описывает ВСЕ эндпоинты контракта (method + path, формы запроса и ответа)",
+    "openapi.yaml shu vazifaning endpointlarini (method + path, so'rov va javob shakli) tavsiflaydi",
+    "openapi.yaml описывает эндпоинты этой задачи (method + path, формы запроса и ответа)",
 )
 _TEST_FRAMEWORK = {"express": ("Jest + supertest", "Jest + supertest")}
 _MIGRATION_CRITERIA = (
@@ -860,37 +867,128 @@ def _tests_criteria(blueprint: dict) -> tuple[str, str]:
             f"Минимум 3 осмысленных автотеста ({ru_fw}) проверяют код этой задачи (эндпоинты/хендлеры)")
 
 
-def _augment_fullstack(task: dict, files: list[str], is_owner: bool, blueprint: dict, add) -> None:
+_TEST_GLOBS = {"flask": "backend/tests/test_{}*.py", "fastapi": "backend/tests/test_{}*.py",
+               "django": "backend/api/tests/test_{}*.py", "express": "backend/tests/{}*.test.js"}
+_BOT_TEST_GLOB = "bot/tests/test_{}*.py"
+# family -> (the file whose owner designs the schema, the migrations glob that owner owns)
+_MIGRATIONS = {"flask": ("backend/models.py", "backend/migrations/versions/*.py"),
+               "fastapi": ("backend/models.py", "backend/alembic/versions/*.py"),
+               "django": ("backend/api/models.py", "backend/api/migrations/*.py"),
+               "express": ("backend/controllers/index.js", "backend/migrations/*.js")}
+
+
+def _code_dir(blueprint: dict) -> str:
+    return "bot/" if blueprint.get("kind") == "bot" else "backend/"
+
+
+def _is_code_file(path: str, blueprint: dict) -> bool:
+    return path.startswith(_code_dir(blueprint)) and path.endswith((".py", ".js")) and "*" not in path
+
+
+def _stem(path: str) -> str:
+    parts = path.split("/")
+    name = parts[-1].rsplit(".", 1)[0]
+    return parts[-2] if name == "index" and len(parts) > 1 else name
+
+
+def test_files_for(blueprint: dict, files: list[str]) -> list[str]:
+    """One tests glob per task, named after the task's first backend (bot) code file — a skeleton file only
+    when the task has nothing else."""
+    code = [f for f in files if _is_code_file(f, blueprint)]
+    skeleton = set(blueprint.get("files", {}).get("skeleton") or [])
+    own = [f for f in code if f not in skeleton] or code
+    if not own:
+        return []
+    pattern = _BOT_TEST_GLOB if blueprint.get("kind") == "bot" else _TEST_GLOBS.get(blueprint.get("backend_family"))
+    return [pattern.format(_stem(own[0]))] if pattern else []
+
+
+test_files_for.__test__ = False   # not a pytest test (imported by test modules)
+
+
+def migration_files_for(blueprint: dict, files: list[str]) -> list[str]:
+    """The migrations glob, only for the task that owns the model file (bots: none)."""
+    if blueprint.get("kind") == "bot":
+        return []
+    model_file, glob = _MIGRATIONS.get(blueprint.get("backend_family"), (None, None))
+    return [glob] if model_file and model_file in files else []
+
+
+def scss_files_for(blueprint: dict, files: list[str]) -> list[str]:
+    """SASS teams: one partial per page script the task owns (vanilla `frontend/js/<stem>.js` ->
+    `frontend/scss/_<stem>.scss`, React `frontend/src/pages/<Page>.tsx` -> `frontend/src/styles/<Page>.scss`).
+    `api.js` is a data module with no page, so it gets none."""
+    if (blueprint.get("css_framework") or {}).get("tag") != "css_sass":
+        return []
+    out = []
+    for f in files:
+        if f.startswith("frontend/js/") and f.endswith(".js") and f != "frontend/js/api.js":
+            out.append(f"frontend/scss/_{f[len('frontend/js/'):-3]}.scss")
+        elif f.startswith("frontend/src/pages/") and f.endswith(".tsx"):
+            out.append(f"frontend/src/styles/{f[len('frontend/src/pages/'):-4]}.scss")
+    return out
+
+
+def docker_ci_owner_index(plan_tasks: list[dict], members_summary: list[dict], blueprint: dict) -> int:
+    """Who builds Docker + CI: a member with an Advanced task, Advanced in the blueprint's backend, who has
+    not had Docker + CI confirmed yet (`docker_ci_done`, missing = not done). Ties: not the skeleton owner
+    first, then the lowest index. Nobody -> the skeleton owner."""
+    areas = _BACKEND_AREAS.get(blueprint.get("backend_family"), [])
+    skeleton = skeleton_owner_index(members_summary, blueprint)
+    advanced_tasks = {t.get("assign_to_member_index") for t in plan_tasks
+                      if isinstance(t, dict) and t.get("required_level") == "Advanced"}
+    candidates = [i for i, m in enumerate(members_summary)
+                  if i in advanced_tasks and not m.get("docker_ci_done")
+                  and any((m.get("area_levels") or {}).get(a) == "Advanced" for a in areas)]
+    if not candidates:
+        return skeleton
+    return min(candidates, key=lambda i: (i == skeleton, i))
+
+
+def _own(task: dict, paths) -> None:
+    owned = task.setdefault("interface_contract", {}).setdefault("files", [])
+    owned.extend(f for f in paths if f not in owned)
+
+
+def _augment_fullstack(task: dict, files: list[str], is_docker_owner: bool, blueprint: dict, add) -> None:
     # Advanced tasks always; a teacher-written project can force Docker + CI and/or tests on any level
     # (blueprint["force"], see team_project_custom.apply_spec).
     advanced = task.get("required_level") == "Advanced"
     force = blueprint.get("force") or {}
-    if not (advanced or force):
-        return
     is_bot = blueprint.get("kind") == "bot"
     contract = task.setdefault("interface_contract", {})
-    if is_owner and (advanced or force.get("docker_ci")):
-        extra = list(_SKELETON_EXTRA_FILES) + ([] if is_bot or not advanced else [_OPENAPI_FILE])
-        owned = contract.setdefault("files", [])
-        owned.extend(f for f in extra if f not in owned)
+    _own(task, scss_files_for(blueprint, files))
+    if not (advanced or force):
+        return
+    if is_docker_owner and (advanced or force.get("docker_ci")):
+        _own(task, INFRA_DOCKER_CI)
         add(task, *_DOCKER_CRITERIA)
         add(task, *_CI_CRITERIA)
-        if not is_bot and advanced:
-            add(task, *_OPENAPI_CRITERIA)
-    code_dirs = ("bot/",) if is_bot else ("backend/",)
-    if (advanced or force.get("tests")) and any(f.startswith(code_dirs) and f.endswith((".py", ".js")) for f in files):
+    has_code = any(_is_code_file(f, blueprint) for f in files)
+    if advanced and not is_bot and has_code and contract.get("produces"):
+        _own(task, [_OPENAPI_FILE])
+        add(task, *_OPENAPI_CRITERIA)
+    if (advanced or force.get("tests")) and has_code:
+        _own(task, test_files_for(blueprint, files))
         add(task, *_tests_criteria(blueprint))
-        if advanced and not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
-            add(task, *_MIGRATION_CRITERIA)
+        if advanced:
+            _own(task, migration_files_for(blueprint, files))
+            if not is_bot and any(f.rsplit("/", 1)[-1] in _MODEL_FILES for f in files):
+                add(task, *_MIGRATION_CRITERIA)
 
 
 def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> None:
     """Add the criteria the AI cannot be trusted to remember, in place and idempotently:
     the skeleton owner must leave run instructions; frontend pieces must work against the
     contract's response shape without waiting for the backend (the reason students wrote
-    `example.com` URLs)."""
+    `example.com` URLs). Full Stack infra files (tests, migrations, Docker + CI, openapi.yaml, SCSS
+    partials) go into the contract `files` of the task that owns them."""
     tasks = plan.get("tasks") or []
     owner_member = skeleton_owner_index(members_summary, blueprint)
+    docker_member = docker_ci_owner_index(tasks, members_summary, blueprint)
+    member_tasks = [t for t in tasks if isinstance(t, dict) and t.get("assign_to_member_index") == docker_member]
+    docker_task = next((t for t in member_tasks if t.get("required_level") == "Advanced"),
+                       member_tasks[0] if member_tasks else None)
 
     def add(task: dict, uz: str, ru: str) -> None:
         crit = task.setdefault("acceptance_criteria", [])
@@ -927,7 +1025,7 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
                 add(task, *_REACT_TYPES_CRITERIA)
             if "frontend/src/App.tsx" in files:
                 add(task, *_REACT_SKELETON_CRITERIA)
-        _augment_fullstack(task, files, task.get("assign_to_member_index") == owner_member, blueprint, add)
+        _augment_fullstack(task, files, task is docker_task, blueprint, add)
 
 
 def validate_plan(plan: dict, members_summary: list[dict], *, require_level_match: bool = False,

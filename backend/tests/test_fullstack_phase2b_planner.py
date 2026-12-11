@@ -9,12 +9,14 @@ def _crit(t):
     return " | ".join(t["acceptance_criteria"])
 
 
-def test_advanced_skeleton_owner_gets_docker_ci_openapi_files_and_criteria():
+def test_sole_advanced_backend_member_gets_docker_ci_openapi_files_and_criteria():
+    """The only Advanced backend member (here also the skeleton owner) owns Docker + CI and the OpenAPI
+    of their endpoints (Task 1.3: Docker + CI rotates; see test_fullstack_infra_ownership)."""
     plan = valid_plan()
     augment_plan(plan, MEMBERS, BP)
     lead = plan["tasks"][0]
     files = lead["interface_contract"]["files"]
-    for f in ("Dockerfile", ".github/workflows/ci.yml", "openapi.yaml"):
+    for f in ("Dockerfile", "docker-compose.yml", ".github/workflows/*.yml", "openapi.yaml"):
         assert f in files
     text = _crit(lead)
     assert "Dockerfile" in text and ".github/workflows/ci.yml" in text and "openapi.yaml" in text

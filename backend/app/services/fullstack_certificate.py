@@ -383,6 +383,12 @@ REQUIREMENTS: list[Requirement] = [
 ] + [Requirement(k, uz, ru, True, None) for k, uz, ru in _LOCKED]
 
 
+async def docker_ci_done_by_student(db: AsyncSession, student_ids: list[int]) -> set[int]:
+    """The ids whose `docker_ci` requirement is already done (the planner rotates Docker + CI to the others)."""
+    check = _skill_check("docker", "ci")
+    return {sid for sid in student_ids if (await check(db, sid)).done}
+
+
 async def compute_requirements(db: AsyncSession, student_id: int) -> list[dict]:
     out = []
     for req in REQUIREMENTS:  # read at call time so tests can patch it
