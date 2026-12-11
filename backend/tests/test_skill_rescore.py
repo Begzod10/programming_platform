@@ -48,6 +48,21 @@ def test_fetch_failure_keeps_old_tags():
     assert out == {**OLD, "rescore": "fetch_failed"}
 
 
+SPEC = "openapi: 3.0.0\npaths:\n  /api/a:\n    get:\n      responses: {}\n"
+BP = {"endpoints": [{"id": "a", "method": "GET", "path": "/api/a"}, {"id": "b", "method": "POST", "path": "/api/b"}]}
+SPEC_SNAP = {**SNAP, "all_paths": SNAP["all_paths"] + ["openapi.yaml"], "spec_text": SPEC}
+
+
+def test_openapi_kept_when_own_spec_covers_produced_endpoints():
+    out = rescore_skills({"confirmed": ["openapi"]}, SPEC_SNAP, {"files": ["openapi.yaml"], "produces": ["a"]}, BP)
+    assert out["confirmed"] == ["openapi"] and out["dropped"] == {}
+
+
+def test_openapi_dropped_when_produced_endpoint_missing_from_spec():
+    out = rescore_skills({"confirmed": ["openapi"]}, SPEC_SNAP, {"files": ["openapi.yaml"], "produces": ["a", "b"]}, BP)
+    assert out["confirmed"] == [] and out["dropped"] == {"openapi": "teammate_file"}
+
+
 async def _team_with_task(async_client, db_session, **task):
     from tests.fullstack_helpers import make_student, make_team
     s = await make_student(async_client, "rs")
@@ -83,3 +98,22 @@ async def test_apply_writes_and_failed_fetch_keeps(async_client, db_session, mon
     await rescore_tasks(db_session, apply=True, pause_s=0)
     db_session.expire_all()
     assert json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)["rescore"] == "fetch_failed"
+
+
+async def test_second_apply_keeps_drop_reasons(async_client, db_session, monkeypatch):
+    tid = await _team_with_task(async_client, db_session)
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", AsyncMock(return_value=SNAP))
+    await rescore_tasks(db_session, apply=True, pause_s=0)
+    await rescore_tasks(db_session, apply=True, pause_s=0)
+    db_session.expire_all()
+    saved = json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)
+    assert saved["dropped"] == {"react": "teammate_file", "tests": "teammate_file"}
+
+
+async def test_failed_fetch_through_rescore_tasks_keeps_tags(async_client, db_session, monkeypatch):
+    tid = await _team_with_task(async_client, db_session)
+    monkeypatch.setattr(skill_rescore, "fetch_github_snapshot", AsyncMock(side_effect=RuntimeError("boom")))
+    await rescore_tasks(db_session, apply=True, pause_s=0)
+    db_session.expire_all()
+    saved = json.loads((await db_session.get(TeamProjectTask, tid)).skills_json)
+    assert saved["confirmed"] == ["react", "tests"] and saved["rescore"] == "fetch_failed"

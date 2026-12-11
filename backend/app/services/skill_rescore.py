@@ -34,7 +34,8 @@ def _json_dict(raw) -> dict:
 
 def rescore_skills(old: dict, snapshot: Optional[dict], contract: dict, blueprint: Optional[dict]) -> dict:
     """`old` skills dict -> re-scored dict. Pure; keeps every old key, overwrites `confirmed`,
-    adds `dropped`, `rescore`, `own_files`."""
+    adds `dropped` (merged with earlier drop reasons, so a re-run keeps them), `rescore`,
+    `own_files`. An own spec with empty `produces` or no blueprint drops `openapi` as no_own_evidence."""
     if snapshot is None:
         return {**old, "rescore": "fetch_failed"}
     contract = contract if isinstance(contract, dict) else {}
@@ -62,7 +63,8 @@ def rescore_skills(old: dict, snapshot: Optional[dict], contract: dict, blueprin
         # whole-repo view: the tag (or its ci/openapi source) exists, but not in the student's files
         src = {"ci": "ci_config", "openapi": "openapi_spec"}.get(t, t)
         dropped[t] = "teammate_file" if src in whole else "no_own_evidence"
-    return {**old, "confirmed": kept, "dropped": dropped, "rescore": "ok", "own_files": own_files}
+    return {**old, "confirmed": kept,
+            "dropped": {**(old.get("dropped") or {}), **dropped}, "rescore": "ok", "own_files": own_files}
 
 
 async def _fetch(task: TeamProjectTask, own_files: list[str]) -> Optional[dict]:
