@@ -115,3 +115,27 @@ test('panel switches between rating, defenses and certificates', async () => {
   fireEvent.click(screen.getByRole('tab', { name: /Himoyalar/ }));
   expect(await screen.findByText("Kutayotgan himoyalar yo'q.")).toBeInTheDocument();
 });
+
+test('capstone column shows each student\'s capstone state', async () => {
+  mockRequest.mockImplementation(async (url) => {
+    if (url.includes('teacher/rating')) {
+      const r = rating();
+      r.students[0].capstone = { title: 'Kutubxona', topic_status: 'approved', status: 'passed', ai_score: 91,
+        attempts: 1, max_attempts: 5 };
+      r.students[1].capstone = { title: 'Navbat', topic_status: 'proposed', status: 'none', ai_score: null,
+        attempts: 0, max_attempts: 5 };
+      return r;
+    }
+    return null;
+  });
+  render(<FullStackRating />);
+  await screen.findByText('Ixtyor Baxromov');
+  expect(screen.getAllByTestId('fsrt-capstone').map(c => c.textContent)).toEqual(['91 ✓', 'mavzu kutilmoqda']);
+});
+
+test('panel has a Capstone sub-tab', async () => {
+  mockRequest.mockImplementation(async (url) => (url.includes('teacher/capstones') ? [] : rating()));
+  render(<FullStackPanel />);
+  fireEvent.click(screen.getByRole('tab', { name: 'Capstone' }));
+  expect(await screen.findByText(/hali mavzu taklif qilmagan/)).toBeInTheDocument();
+});

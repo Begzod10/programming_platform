@@ -97,6 +97,17 @@ export default function FullStackVerify() {
                                         {ev.stack && <span className="fsv-ev__tag">{ev.stack}</span>}
                                         {ev.grade && <span className="fsv-ev__tag">{ev.grade}</span>}
                                         {ev.ai_score != null && <span className="fsv-ev__tag">{ev.ai_score}</span>}
+                                        {/^https?:\/\//i.test(ev.live_url || '') && (
+                                            <>
+                                                {' · '}
+                                                <a href={ev.live_url} target="_blank" rel="noopener noreferrer">
+                                                    {ru ? 'Онлайн-приложение' : 'Jonli ilova'}
+                                                </a>
+                                                <span className="fsv-ev__note">
+                                                    {ru ? ' (ссылка на момент выдачи)' : ' (sertifikat berilgan paytdagi havola)'}
+                                                </span>
+                                            </>
+                                        )}
                                     </li>
                                 ))}
                             </ul>

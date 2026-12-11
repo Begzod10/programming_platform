@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { API_URL, useHttp, headers } from '../../../api/search/base';
 import { useTranslation } from '../../../i18n/useTranslation';
 import FullStackRoadmap from '../../../components/fullstack/FullStackRoadmap';
+import { capstoneLabel } from './FullStackCapstones';
 import './FullStackRating.css';
 
 // Teacher view: own students ranked by how close they are to the Full Stack certificate.
@@ -125,6 +126,7 @@ const FullStackRating = () => {
                                 </th>
                                 <th>Advanced 85+</th>
                                 <th>{ru ? 'Средний балл' : "O'rtacha ball"}</th>
+                                <th>Capstone</th>
                                 <th>{ru ? 'Следующий шаг' : 'Keyingi qadam'}</th>
                             </tr>
                         </thead>
@@ -149,6 +151,7 @@ const FullStackRating = () => {
                                     <td className="fsrt-nowrap">{s.projects.joined} / {s.projects.submitted} / {s.projects.accepted}</td>
                                     <td>{s.qualifying}</td>
                                     <td>{s.avg_score ?? '—'}</td>
+                                    <td className="fsrt-nowrap" data-testid="fsrt-capstone">{capstoneLabel(s.capstone, ru)}</td>
                                     <td className="fsrt-next">
                                         {s.next_step
                                             ? `${ru ? s.next_step.title_ru : s.next_step.title_uz} — ${s.next_step.progress}`
@@ -162,8 +165,8 @@ const FullStackRating = () => {
             )}
             <p className="ttp-muted fsrt-legend">
                 {ru
-                    ? '■ зелёный — выполнено · ■ серый — нет · ⬚ пунктир — проверит учитель на защите (userbot). Наведите на квадрат — название требования.'
-                    : "■ yashil — bajarilgan · ■ kulrang — yo'q · ⬚ punktir — himoyada o'qituvchi tekshiradi (userbot). Kvadratga sichqonchani olib boring — talab nomi."}
+                    ? '■ зелёный — выполнено · ■ серый — нет · ⬚ пунктир — проверит учитель на защите (userbot, capstone). Наведите на квадрат — название требования.'
+                    : "■ yashil — bajarilgan · ■ kulrang — yo'q · ⬚ punktir — himoyada o'qituvchi tekshiradi (userbot, capstone). Kvadratga sichqonchani olib boring — talab nomi."}
             </p>
 
             {openId != null && (

@@ -20,3 +20,4 @@
 @keyframes fsv-spin { to { transform: rotate(360deg); } }
 .fsv-pdf { display: inline-block; margin-top: 14px; padding: 8px 16px; border-radius: 10px; background: #1565c0; color: #fff; font-weight: 600; text-decoration: none; }
 .fsv-pdf:hover { background: #0d4fa0; }
+.fsv-ev__note { font-size: 12px; color: #6b7280; }

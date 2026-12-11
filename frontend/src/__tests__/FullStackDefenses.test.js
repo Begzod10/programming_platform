@@ -58,7 +58,7 @@ test('approve sends all four checks true', async () => {
   render(<FullStackDefenses />);
   await screen.findByText('Aziz Aliyev');
   ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility', 'Userbot ishlaydi (Telethon)',
-    'Userbot ishlaydi (Pyrogram)'].forEach(l => fireEvent.click(screen.getByLabelText(l)));
+    'Userbot ishlaydi (Pyrogram)', "Capstone jonli ko'rsatildi"].forEach(l => fireEvent.click(screen.getByLabelText(l)));
   fireEvent.click(screen.getByRole('button', { name: 'Tasdiqlash' }));
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [url, , body] = posts()[0];
@@ -66,13 +66,13 @@ test('approve sends all four checks true', async () => {
   expect(JSON.parse(body)).toEqual(expect.objectContaining({
     decision: 'approve',
     checks: { explain_code: true, live_change: true, algorithms: true, accessibility: true,
-      userbot_telethon: true, userbot_pyrogram: true },
+      userbot_telethon: true, userbot_pyrogram: true, capstone_live: true },
     notes: {},
   }));
 });
 
 const LABELS = ['Kodini tushuntirish', "Jonli o'zgartirish", 'Algoritmlar', 'Accessibility',
-  'Userbot ishlaydi (Telethon)', 'Userbot ishlaydi (Pyrogram)'];
+  'Userbot ishlaydi (Telethon)', 'Userbot ishlaydi (Pyrogram)', "Capstone jonli ko'rsatildi"];
 
 test('approve stays disabled until both userbot checks are ticked', async () => {
   render(<FullStackDefenses />);
@@ -82,6 +82,8 @@ test('approve stays disabled until both userbot checks are ticked', async () => 
   fireEvent.click(screen.getByLabelText('Userbot ishlaydi (Telethon)'));
   expect(screen.getByRole('button', { name: 'Tasdiqlash' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Userbot ishlaydi (Pyrogram)'));
+  expect(screen.getByRole('button', { name: 'Tasdiqlash' })).toBeDisabled();
+  fireEvent.click(screen.getByLabelText("Capstone jonli ko'rsatildi"));
   expect(screen.getByRole('button', { name: 'Tasdiqlash' })).not.toBeDisabled();
 });
 
@@ -169,4 +171,14 @@ test('certificate row links the PDF (uz/ru) and the public verify page', async (
     'href', 'http://test/api/v1/fullstack/verify/ABCDEFGH23/pdf?lang=ru');
   expect(screen.getByRole('link', { name: /Verify/ })).toHaveAttribute('href', '/verify/ABCDEFGH23');
   expect(screen.queryByText('Aziz Aliyev')).not.toBeInTheDocument();
+});
+
+test('capstone evidence shows its live link', async () => {
+  defenses = [defense({ requirements: [{ key: 'capstone', title_uz: 'Capstone', title_ru: 'Capstone', done: true,
+    progress: '12/12', evidence: [{ project_title: 'Kutubxona', task_title: 'Capstone',
+      github_url: 'https://github.com/ali/lib', live_url: 'https://lib.example.com' }] }] })];
+  render(<FullStackDefenses />);
+  await screen.findByText('Aziz Aliyev');
+  expect(screen.getByRole('link', { name: 'jonli' })).toHaveAttribute('href', 'https://lib.example.com');
+  expect(screen.getByRole('link', { name: 'Capstone' })).toHaveAttribute('href', 'https://github.com/ali/lib');
 });

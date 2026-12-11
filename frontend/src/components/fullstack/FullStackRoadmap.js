@@ -3,6 +3,7 @@ import { API_URL, useHttp, headers } from '../../api/search/base';
 import { useTranslation } from '../../i18n/useTranslation';
 import './FullStackRoadmap.css';
 import { fullStackCertPdfUrl } from './certPdf';
+import CapstonePanel from './CapstonePanel';
 
 const fmtDate = (v, ru) => {
     if (!v) return '';
@@ -39,7 +40,7 @@ const RequirementRow = ({ r, ru }) => {
                     {r.items.map(it => (
                         <span key={it.key} className={`fsr-chip${it.done ? ' fsr-chip-done' : ''}`}
                             title={it.done ? (ru ? 'Есть' : 'Bor') : (ru ? 'Ещё нет' : "Hali yo'q")}>
-                            {it.label}
+                            {ru && it.label_ru ? it.label_ru : it.label}
                         </span>
                     ))}
                 </div>
@@ -55,6 +56,7 @@ const RequirementRow = ({ r, ru }) => {
                             {e.stack && <span className="fsr-muted"> · {e.stack}</span>}
                             {e.ai_score != null && <span className="fsr-muted"> · {e.ai_score}</span>}
                             {e.grade && <span className="fsr-muted"> · {e.grade}</span>}
+                            {isHttp(e.live_url) && <> · <a href={e.live_url} target="_blank" rel="noopener noreferrer">{ru ? 'онлайн' : 'jonli'}</a></>}
                             {e.date && <span className="fsr-muted"> · {fmtDate(e.date, ru)}</span>}
                         </li>
                     ))}
@@ -202,6 +204,8 @@ const FullStackRoadmap = ({ studentId = null }) => {
             <ul className="fsr-list">
                 {reqs.map(r => <RequirementRow key={r.key} r={r} ru={ru} />)}
             </ul>
+
+            {!readOnly && !cert && reqs.some(r => r.key === 'capstone') && <CapstonePanel />}
 
             {!readOnly && !cert && gitReq && !gitReq.locked && !gitReq.done && (
                 <GitCheckPanel data={data} ru={ru} request={request} onChecked={() => load().catch(() => {})} />

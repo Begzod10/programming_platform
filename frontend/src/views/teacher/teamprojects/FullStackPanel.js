@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { useTranslation } from '../../../i18n/useTranslation';
 import FullStackRating from './FullStackRating';
 import FullStackDefenses from './FullStackDefenses';
+import FullStackCapstones from './FullStackCapstones';
 
-// "Full Stack" tab of the teacher team-projects page: rating | defenses | certificates.
+// "Full Stack" tab of the teacher team-projects page: rating | capstones | defenses | certificates.
 const TABS = [
     ['rating', 'Reyting', 'Рейтинг'],
+    ['capstones', 'Capstone', 'Capstone'],
     ['defenses', 'Himoyalar', 'Защиты'],
     ['certificates', 'Sertifikatlar', 'Сертификаты'],
 ];
@@ -24,7 +26,9 @@ const FullStackPanel = () => {
                     </button>
                 ))}
             </div>
-            {tab === 'rating' ? <FullStackRating /> : <FullStackDefenses key={tab} show={tab} />}
+            {tab === 'rating' ? <FullStackRating />
+                : tab === 'capstones' ? <FullStackCapstones />
+                : <FullStackDefenses key={tab} show={tab} />}
         </div>
     );
 };
