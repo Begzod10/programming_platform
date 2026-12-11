@@ -4,6 +4,7 @@ import { API_URL, headers } from '../../../api/search/base';
 import { useTranslation } from '../../../i18n/useTranslation';
 import AppHeader from '../../../components/appheader/AppHeader';
 import { canTakeSummative } from '../summative/summativeAccess';
+import FullStackDashboardCard from '../../../components/fullstack/FullStackDashboardCard';
 import './StudentDashboard.css';
 import { BookOpen, Trophy, Award, Medal, Flame, ArrowRight, ClipboardCheck } from 'lucide-react';
 
@@ -342,6 +343,9 @@ export default function StudentDashboard() {
                         </button>
                     ))}
                 </div>
+
+                {/* ── Full Stack certificate progress (hidden without team projects) ── */}
+                <FullStackDashboardCard ru={ru} />
 
                 {/* ── analytics row ── */}
                 <div className="db-grid-main">

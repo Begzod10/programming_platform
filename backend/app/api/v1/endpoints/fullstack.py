@@ -83,6 +83,7 @@ async def _roadmap(db, student: Student) -> dict:
                      if cert else None),
         github_username=student.github_username,
         git_checked_at=await _last_git_check(db, sid),
+        stats={**(await _student_stats(db, [sid]))[sid], "next_step": _next_step(reqs)},
     )
 
 
@@ -395,6 +396,36 @@ async def _counts(db, stmt) -> dict:
     return {sid: n for sid, n in (await db.execute(stmt)).all()}
 
 
+async def _student_stats(db, ids: list[int]) -> dict:
+    """student_id -> {"projects", "qualifying", "avg_score", "capstone"}: the teacher rating row and the
+    student's own dashboard card show the same numbers."""
+    member = (select(TeamProjectMember.student_id, func.count(func.distinct(TeamProjectMember.team_id)))
+              .join(TeamProjectTeam, TeamProjectTeam.id == TeamProjectMember.team_id)
+              .where(TeamProjectMember.student_id.in_(ids))
+              .group_by(TeamProjectMember.student_id))
+    joined = await _counts(db, member)
+    submitted = await _counts(db, member.where(TeamProjectTeam.submitted_at.isnot(None)))
+    accepted = await _counts(db, member.join(Project, Project.id == TeamProjectTeam.final_project_id)
+                             .where(Project.status == "Approved"))
+    avg = await _counts(db, select(TeamProjectTask.assigned_student_id, func.avg(TeamProjectTask.ai_score))
+                        .where(TeamProjectTask.assigned_student_id.in_(ids), TeamProjectTask.ai_score.isnot(None))
+                        .group_by(TeamProjectTask.assigned_student_id))
+    caps = {c.student_id: c for c in (await db.execute(
+        select(FullStackCapstone).where(FullStackCapstone.student_id.in_(ids)))).scalars()}
+    out = {}
+    for sid in ids:
+        cap = caps.get(sid)
+        out[sid] = dict(
+            projects={"joined": joined.get(sid, 0), "submitted": submitted.get(sid, 0), "accepted": accepted.get(sid, 0)},
+            qualifying=len(await fc._qualifying(db, sid)),
+            avg_score=round(float(avg[sid]), 1) if avg.get(sid) is not None else None,
+            capstone=({"title": cap.title, "topic_status": cap.topic_status, "status": cap.status,
+                       "ai_score": cap.ai_score, "attempts": cap.attempts or 0, "max_attempts": fcap.MAX_ATTEMPTS}
+                      if cap else None),
+        )
+    return out
+
+
 async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) -> RatingOut:
     groups = (await db.execute(
         select(Group.id, Group.name).where(Group.teacher_id == tid).order_by(Group.name))).all()
@@ -418,17 +449,7 @@ async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) 
             .order_by(Group.name))).all():
         group_names.setdefault(sid, []).append(name)
 
-    member = (select(TeamProjectMember.student_id, func.count(func.distinct(TeamProjectMember.team_id)))
-              .join(TeamProjectTeam, TeamProjectTeam.id == TeamProjectMember.team_id)
-              .where(TeamProjectMember.student_id.in_(ids))
-              .group_by(TeamProjectMember.student_id))
-    joined = await _counts(db, member)
-    submitted = await _counts(db, member.where(TeamProjectTeam.submitted_at.isnot(None)))
-    accepted = await _counts(db, member.join(Project, Project.id == TeamProjectTeam.final_project_id)
-                             .where(Project.status == "Approved"))
-    avg = await _counts(db, select(TeamProjectTask.assigned_student_id, func.avg(TeamProjectTask.ai_score))
-                        .where(TeamProjectTask.assigned_student_id.in_(ids), TeamProjectTask.ai_score.isnot(None))
-                        .group_by(TeamProjectTask.assigned_student_id))
+    stats = await _student_stats(db, ids)
     certs = {c.student_id: c for c in (await db.execute(
         select(FullStackCertificate).where(FullStackCertificate.student_id.in_(ids)))).scalars()}
     caps = {c.student_id: c for c in (await db.execute(
@@ -445,10 +466,7 @@ async def _compute_rating(db, tid: int, group_id: Optional[int], now: datetime) 
         rows.append(dict(
             student_id=s.id, full_name=s.full_name or s.username, groups=group_names.get(s.id, []),
             done=sum(1 for r in auto if r["done"]), total=len(auto), requirements=reqs,
-            projects={"joined": joined.get(s.id, 0), "submitted": submitted.get(s.id, 0),
-                      "accepted": accepted.get(s.id, 0)},
-            qualifying=len(await fc._qualifying(db, s.id)),
-            avg_score=round(float(avg[s.id]), 1) if avg.get(s.id) is not None else None,
+            **stats[s.id],
             next_step=_next_step(reqs),
             certificate={"code": cert.code, "revoked": cert.revoked_at is not None} if cert else None,
             open_defense=s.id in open_def,

@@ -45,6 +45,8 @@ class FullStackMe(BaseModel):
     certificate: Optional[CertificateBrief] = None
     github_username: Optional[str] = None
     git_checked_at: Optional[datetime] = None
+    # dashboard card: {"projects": {joined, submitted, accepted}, "qualifying", "avg_score", "capstone", "next_step"}
+    stats: Optional[dict] = None
 
 
 class DecideChecks(BaseModel):
