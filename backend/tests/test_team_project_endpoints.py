@@ -552,7 +552,7 @@ async def test_review_task_submission_fetches_real_repo_content(db_session, two_
         result = await review_task_submission(db_session, task.id)
 
     assert result["success"] is True
-    mock_fetch.assert_called_once_with("https://github.com/acme/repo")
+    mock_fetch.assert_called_once_with("https://github.com/acme/repo", prefer=[])
     # The actual code content must have reached the prompt — not just the URL.
     prompt_sent = mock_call_chain.call_args[0][0]
     assert "console.log('hi')" in prompt_sent

@@ -18,7 +18,9 @@ from app.services.github_repo_service import (
     fetch_github_snapshot, fetch_zip_snapshot, parse_github_url,
 )
 from app.services.grok_ai_client import call_chain, parse_ai_json
-from app.services.skill_signals import _BLOCK_RE, evaluate_skills, repo_facts, secret_warnings
+from app.services.skill_signals import (
+    _BLOCK_RE, evaluate_skills, match_own_paths, repo_facts, secret_warnings,
+)
 from app.utils.datetime_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -137,6 +139,31 @@ def _snapshot_facts(contract: dict, snapshot: dict) -> tuple[list[str], bool, li
         if m:
             problems.append(f"{name}: vaqtinchalik (soxta) API manzili qoldirilgan: {m.group(0)}")
     return problems, True, notes
+
+
+_MAX_MISSING_FILE_WARNINGS = 5
+
+
+def missing_contract_files(contract_files: list[str], paths: list[str]) -> list[str]:
+    """The task contract's exact file entries (globs skipped) that match no submitted path."""
+    return [f for f in (contract_files or [])
+            if isinstance(f, str) and f.strip() and "*" not in f
+            and not match_own_paths(paths, [f])]
+
+
+def _contract_lists(task: TeamProjectTask) -> tuple[list[str], list[str]]:
+    """(files, produces) of the task's interface contract — string entries only; bad JSON → empty."""
+    try:
+        contract = json.loads(task.interface_contract_json or "{}")
+    except (TypeError, ValueError):
+        contract = {}
+    if not isinstance(contract, dict):
+        contract = {}
+
+    def strings(key):
+        value = contract.get(key) or []
+        return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+    return strings("files"), strings("produces")
 
 
 def _naive_utc(moment):
@@ -287,16 +314,17 @@ async def notify_teacher_review_failed(db: AsyncSession, task: TeamProjectTask) 
 
 async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
     task_id = task.id
+    own_files, produces = _contract_lists(task)
     # Fetch the actual submitted code, same as ai_review_service.py's main
     # pipeline — grading against a bare URL/file-path string (the previous
     # version of this function) means the AI never sees real code at all.
     if task.submission_url:
         if parse_github_url(task.submission_url) is None:
             return {"success": False, "reason": "Invalid GitHub URL"}
-        snapshot = await fetch_github_snapshot(task.submission_url)
+        snapshot = await fetch_github_snapshot(task.submission_url, prefer=own_files)
         source_label = "GitHub repo"
     elif task.submission_files:
-        snapshot = fetch_zip_snapshot(task.submission_files)
+        snapshot = fetch_zip_snapshot(task.submission_files, prefer=own_files)
         source_label = "ZIP fayl"
     else:
         return {"success": False, "reason": "No submission_url or submission_files set"}
@@ -370,7 +398,8 @@ async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
     if code_unreadable:
         skills = {"detected": [], "confirmed": [], "ci_conclusion": None, "source": "review"}
     else:
-        skills = await evaluate_skills(snapshot, blueprint=blueprint)
+        # Only the task's own contract files earn skills — never a teammate's; no files → no credit.
+        skills = await evaluate_skills(snapshot, blueprint=blueprint, own_files=own_files, produces=produces)
 
     # The AI call can take a minute+. If the task was resubmitted, reassigned,
     # deleted or given a teacher verdict meanwhile, this result is stale —
@@ -409,6 +438,13 @@ async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
     # Committed secrets (a real .env, an API key in the code): a warning only — the grade is untouched, the
     # AI skill is simply not confirmed (skill_signals.evaluate_skills).
     warnings_uz, warnings_ru = secret_warnings(skills.get("secret_leaks") or [])
+    # Contract files missing from the submission: a note only, never a grade change.
+    # Skipped when the path list is unknown (nothing to check against).
+    submitted_paths = snapshot.get("all_paths") or snapshot.get("files_included") or []
+    if not code_unreadable and submitted_paths:
+        for f in missing_contract_files(own_files, submitted_paths)[:_MAX_MISSING_FILE_WARNINGS]:
+            warnings_uz.append(f"Vazifangizdagi `{f}` fayli topilmadi — u ko'nikma sifatida hisoblanmaydi.")
+            warnings_ru.append(f"Файл `{f}` из вашей задачи не найден — он не засчитывается как навык.")
     task.ai_score = score
     task.skills_json = json.dumps(skills)
     task.ai_feedback_json = json.dumps({

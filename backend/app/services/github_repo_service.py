@@ -34,6 +34,7 @@ import httpx
 
 from app.config import settings
 from app.services.openapi_check import MAX_SPEC_BYTES, is_spec_path
+from app.services.skill_signals import match_own_paths
 
 
 PROJECTS_UPLOAD_DIR = Path(settings.UPLOAD_DIR) / "projects"
@@ -119,8 +120,13 @@ def _should_skip(path: str) -> bool:
     return False
 
 
-def _select_paths(paths: list[str], max_files: int, *, capstone: bool) -> list[str]:
+def _select_paths(paths: list[str], max_files: int, *, capstone: bool,
+                  prefer: Optional[list[str]] = None) -> list[str]:
     """Return the ordered list of paths to fetch, capped at max_files.
+
+    `prefer` (a team-project task contract's `files`): paths matching it
+    (skill_signals.match_own_paths) come first, before the priority order,
+    so the student's own files are always read, still within max_files.
 
     Non-capstone: flat priority sort (tier, then path) — matches the
     original behavior, tuned for single-purpose lesson-exercise repos.
@@ -131,6 +137,14 @@ def _select_paths(paths: list[str], max_files: int, *, capstone: bool) -> list[s
     backend/*.py files matching a priority tier would otherwise fill the
     entire budget before a single frontend/ file is ever picked.
     """
+    own = match_own_paths(paths, prefer) if prefer else []
+    if own:
+        own = sorted(own, key=lambda p: (_priority_score(p), p))[:max_files]
+        taken = set(own)
+        rest = [p for p in paths if p not in taken]
+        return own + _select_paths(rest, max_files - len(own), capstone=capstone)
+    if max_files <= 0:
+        return []
     if not capstone:
         return sorted(paths, key=lambda p: (_priority_score(p), p))[:max_files]
 
@@ -373,7 +387,8 @@ async def _fetch_authorship(
     return out
 
 
-async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> dict:
+async def fetch_github_snapshot(github_url: str, *, capstone: bool = False,
+                                prefer: Optional[list[str]] = None) -> dict:
     """Fetch a byte-capped snapshot of a public GitHub repo for LLM context.
 
     Args:
@@ -381,6 +396,8 @@ async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> d
             selection tuned for multi-service capstone repos (backend/,
             frontend/, bot/ as separate top-level dirs) instead of the
             flat priority sort tuned for single-purpose lesson exercises.
+        prefer: a task contract's `files`; matching paths are fetched first
+            (see _select_paths).
 
     Returns a dict with keys: exists, default_branch, file_count,
     files_included (list of paths actually included), content_text
@@ -452,7 +469,7 @@ async def fetch_github_snapshot(github_url: str, *, capstone: bool = False) -> d
             candidates = [e for e in entries if not _should_skip(e["path"])]
             path_to_entry = {e["path"]: e for e in candidates}
             picked_paths = _select_paths(
-                list(path_to_entry.keys()), max_files, capstone=capstone
+                list(path_to_entry.keys()), max_files, capstone=capstone, prefer=prefer
             )
             picked = [path_to_entry[p] for p in picked_paths]
 
@@ -612,11 +629,12 @@ def zip_plain_text_only_names(contents: bytes) -> list[str]:
     return []
 
 
-def fetch_zip_snapshot(project_files_url: str, *, capstone: bool = False) -> dict:
+def fetch_zip_snapshot(project_files_url: str, *, capstone: bool = False,
+                       prefer: Optional[list[str]] = None) -> dict:
     """Read a byte-capped snapshot from a student-uploaded ZIP.
 
     Same return shape as fetch_github_snapshot, including the `capstone`
-    budget/selection behavior. `default_branch` is set to "(zip)" so the
+    budget/selection behavior and `prefer`. `default_branch` is set to "(zip)" so the
     LLM prompt clearly distinguishes the source.
     """
     max_files = CAPSTONE_MAX_FILES if capstone else MAX_FILES
@@ -642,7 +660,7 @@ def fetch_zip_snapshot(project_files_url: str, *, capstone: bool = False) -> dic
                 zi.filename: zi for zi in entries if not _should_skip(zi.filename)
             }
             picked_names = _select_paths(
-                list(name_to_entry.keys()), max_files, capstone=capstone
+                list(name_to_entry.keys()), max_files, capstone=capstone, prefer=prefer
             )
             picked = [name_to_entry[n] for n in picked_names]
 
