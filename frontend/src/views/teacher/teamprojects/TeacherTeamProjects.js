@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { API_URL, useHttp, headers } from '../../../api/search/base';
 import { isStuckWithNoManualPlan } from './isStuckWithNoManualPlan';
 import { archivable, projectsForTab, bulkArchiveLabel, bulkArchiveConfirm } from './archive';
-import FullStackDefenses from './FullStackDefenses';
+import FullStackPanel from './FullStackPanel';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { pickLang } from '../../../utils/pickLang';
 import './TeacherTeamProjects.css';
@@ -369,7 +369,7 @@ const TeacherTeamProjects = () => {
         } catch {}
     };
 
-    const shownProjects = projectsForTab(assignments, archivedList, tab);
+    const shownProjects = tab === 'fullstack' ? [] : projectsForTab(assignments, archivedList, tab);
 
     return (
         <div className="ttp-page">
@@ -385,6 +385,8 @@ const TeacherTeamProjects = () => {
                     onClick={() => setTab('active')}>Faol ({assignments.length})</button>
                 <button role="tab" aria-selected={tab === 'archive'} className={`ttp-tab${tab === 'archive' ? ' ttp-tab--on' : ''}`}
                     onClick={() => setTab('archive')}>Arxiv ({archivedList.length})</button>
+                <button role="tab" aria-selected={tab === 'fullstack'} className={`ttp-tab${tab === 'fullstack' ? ' ttp-tab--on' : ''}`}
+                    onClick={() => setTab('fullstack')}>🏆 Full Stack sertifikat</button>
                 {tab === 'active' && archivable(assignments).length >= 2 && (
                     <button className="ttp-btn ttp-btn--ghost ttp-tabs-bulk" onClick={archiveAllPast}>
                         {bulkArchiveLabel(archivable(assignments).length)}
@@ -393,8 +395,10 @@ const TeacherTeamProjects = () => {
             </div>
             {archiveError && <p className="ttp-error" role="alert">{archiveError}</p>}
 
-            {loading && <p className="ttp-muted">Yuklanmoqda…</p>}
-            {!loading && shownProjects.length === 0 && (
+            {tab === 'fullstack' && <FullStackPanel />}
+
+            {tab !== 'fullstack' && loading && <p className="ttp-muted">Yuklanmoqda…</p>}
+            {tab !== 'fullstack' && !loading && shownProjects.length === 0 && (
                 <p className="ttp-muted">
                     {tab === 'archive' ? "Arxiv bo'sh." : 'Hali topshiriq yaratilmagan.'}
                 </p>
@@ -436,8 +440,6 @@ const TeacherTeamProjects = () => {
             {showCreate && (
                 <CreateModal onClose={() => setShowCreate(false)} onCreated={reload} />
             )}
-
-            <FullStackDefenses />
         </div>
     );
 };

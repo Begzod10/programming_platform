@@ -118,7 +118,11 @@ const GitCheckPanel = ({ data, ru, request, onChecked }) => {
     );
 };
 
-const FullStackRoadmap = () => {
+// Student: own roadmap (GET /me). Teacher: pass studentId for a read-only view of that student
+// (GET /teacher/students/{id}): no git check, no defense request.
+const FullStackRoadmap = ({ studentId = null }) => {
+    const readOnly = studentId != null;
+    const url = readOnly ? `${API_URL}v1/fullstack/teacher/students/${studentId}` : `${API_URL}v1/fullstack/me`;
     const { request } = useHttp();
     const { lang } = useTranslation();
     const ru = lang === 'ru';
@@ -127,15 +131,15 @@ const FullStackRoadmap = () => {
     const [busy, setBusy] = useState(false);
 
     const load = useCallback(async () => {
-        const res = await request(`${API_URL}v1/fullstack/me`, 'GET', null, headers());
+        const res = await request(url, 'GET', null, headers());
         setData(res);
-    }, [request]);
+    }, [request, url]);
 
     useEffect(() => {
         let cancelled = false;
         (async () => {
             try {
-                const res = await request(`${API_URL}v1/fullstack/me`, 'GET', null, headers());
+                const res = await request(url, 'GET', null, headers());
                 if (!cancelled) setData(res);
             } catch {
                 if (!cancelled) setError(ru ? 'Не удалось загрузить дорожную карту.' : "Yo'l xaritasini yuklab bo'lmadi.");
@@ -143,7 +147,7 @@ const FullStackRoadmap = () => {
         })();
         return () => { cancelled = true; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [url]);
 
     const requestDefense = async () => {
         setBusy(true);
@@ -199,7 +203,7 @@ const FullStackRoadmap = () => {
                 {reqs.map(r => <RequirementRow key={r.key} r={r} ru={ru} />)}
             </ul>
 
-            {!cert && gitReq && !gitReq.locked && !gitReq.done && (
+            {!readOnly && !cert && gitReq && !gitReq.locked && !gitReq.done && (
                 <GitCheckPanel data={data} ru={ru} request={request} onChecked={() => load().catch(() => {})} />
             )}
 
@@ -215,7 +219,10 @@ const FullStackRoadmap = () => {
                 </div>
             )}
 
-            {!cert && (
+            {readOnly && data.open_defense && (
+                <p className="fsr-muted">{ru ? 'Ожидает защиты' : 'Himoya kutilmoqda'}</p>
+            )}
+            {!readOnly && !cert && (
                 <div className="fsr-action">
                     {data.open_defense ? (
                         <button type="button" className="fsr-btn" disabled>

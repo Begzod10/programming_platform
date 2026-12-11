@@ -122,3 +122,55 @@ class GitCheckTeam(BaseModel):
 class GitCheckOut(BaseModel):
     checked_at: datetime
     teams: list[GitCheckTeam]
+
+
+class TeacherStudentRoadmap(FullStackMe):
+    """A student's roadmap as their teacher sees it (read-only)."""
+    student_id: int
+    full_name: str
+
+
+class RatingRequirement(BaseModel):
+    key: str
+    title_uz: str
+    title_ru: str
+    done: bool
+    progress: str
+    teacher_check: bool = False
+
+
+class RatingProjects(BaseModel):
+    joined: int
+    submitted: int
+    accepted: int
+
+
+class RatingCertificate(BaseModel):
+    code: str
+    revoked: bool
+
+
+class RatingGroup(BaseModel):
+    id: int
+    name: str
+
+
+class RatingRow(BaseModel):
+    student_id: int
+    full_name: str
+    groups: list[str]
+    done: int
+    total: int
+    requirements: list[RatingRequirement]
+    projects: RatingProjects
+    qualifying: int
+    avg_score: Optional[float] = None
+    next_step: Optional[RatingRequirement] = None
+    certificate: Optional[RatingCertificate] = None
+    open_defense: bool = False
+
+
+class RatingOut(BaseModel):
+    computed_at: datetime
+    groups: list[RatingGroup]
+    students: list[RatingRow]
