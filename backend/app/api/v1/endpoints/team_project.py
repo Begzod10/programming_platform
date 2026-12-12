@@ -32,7 +32,7 @@ from app.schemas.team_project import (
     PeerRatingRead, MyPeerRatingRead, TeamEventRead, ManualPlanBody,
     TeacherReviewBody, ExtendDeadlineBody, HistoryProjectRead, HistoryTeamRow, CandidateRead,
 )
-from app.services.fullstack_certificate import finished_team_ids, team_is_finished
+from app.services.fullstack_certificate import finished_team_ids, refresh_git_checks_for_team, team_is_finished
 from app.services.team_project_archive import is_past
 from app.services.team_project_service import create_custom_team_project, create_team_project
 from app.services.team_project_planner import generate_plan_for_team, validate_plan, MAX_GENERATION_ATTEMPTS
@@ -1639,6 +1639,9 @@ async def finalize_team(
         payload_json=json.dumps({"final_project_id": project.id}),
     ))
     await db.commit()
+    # Full Stack "Git workflow": re-read every member's merged + approved PRs now that the final is in.
+    # Own session, errors swallowed — never blocks or fails this request.
+    spawn_background_task(refresh_git_checks_for_team(team.id))
 
     # submit_project() runs the AI review SYNCHRONOUSLY, so project.reviewed_at
     # is usually set by now (grep "runs the AI review SYNCHRONOUSLY" in

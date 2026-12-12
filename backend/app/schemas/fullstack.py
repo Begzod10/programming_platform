@@ -48,6 +48,10 @@ class FullStackMe(BaseModel):
     git_checked_at: Optional[datetime] = None
     # dashboard card: {"projects": {joined, submitted, accepted}, "qualifying", "avg_score", "capstone", "next_step"}
     stats: Optional[dict] = None
+    # «Kerakli kurslar»: [{"area", "label", "percent", "has_project", "level", "advanced"}] (fullstack_courses)
+    required_courses: list[dict] = []
+    # finished teams with teammates who have no GitHub login: [{"project_title", "names": [display name]}]
+    teammates_without_github: list[dict] = []
 
 
 class DecideChecks(BaseModel):

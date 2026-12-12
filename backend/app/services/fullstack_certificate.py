@@ -5,6 +5,7 @@ stored. While any requirement is `locked` (its check does not exist yet) a
 defense request is refused.
 """
 import json
+import logging
 import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,8 @@ from app.services.fullstack_capstone import check_capstone
 from app.services.skill_signals import confirmed_skills
 from app.services.team_project_constants import TECH_STACKS_BY_KEY, normalize_title
 from app.utils.datetime_utils import utcnow
+
+logger = logging.getLogger(__name__)
 
 MIN_LEVEL = "Advanced"
 MIN_TASK_SCORE = 85
@@ -425,8 +428,10 @@ async def _check_git_workflow(db, student_id):
     return RequirementResult(len(evidence) >= MIN_REVIEWED_PRS, f"{n}/{MIN_REVIEWED_PRS}", evidence)
 
 
-async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
-    """Ask GitHub again for every finished team of the student and cache the results."""
+async def refresh_git_checks(db: AsyncSession, student, only_team_id: Optional[int] = None) -> list[dict]:
+    """Ask GitHub again for every finished team of the student (or only `only_team_id`) and cache the results.
+    An answer with an error (403, rate limit, a fetch broken halfway) never lowers the cache: the PRs
+    already cached for the same login are kept, merged with whatever was read."""
     from app.models.fullstack import FullStackGitCheck
     from app.models.team_project import TeamProjectMember
     from app.models.user import Student
@@ -434,6 +439,8 @@ async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
     from app.utils.datetime_utils import utcnow
     out = []
     for team, project in await qualifying_teams(db, student.id):
+        if only_team_id is not None and team.id != only_team_id:
+            continue
         reviewers = [r for r in (await db.execute(
             select(Student.github_username)
             .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
@@ -441,10 +448,16 @@ async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
             .order_by(Student.id)
         )).scalars()]
         result = await gwc.check_repo_prs(project.github_url, student.github_username, reviewers)
-        data = {"login": student.github_username, "repo": project.github_url,
-                "error": result.get("error"), "prs": result.get("prs") or []}
         row = (await db.execute(select(FullStackGitCheck).where(
             FullStackGitCheck.student_id == student.id, FullStackGitCheck.team_id == team.id))).scalar_one_or_none()
+        prs = list(result.get("prs") or [])
+        if result.get("error") and row is not None:
+            cached = _load_json(row.result_json)
+            if cached.get("login") == student.github_username:
+                seen = {p.get("url") for p in prs if isinstance(p, dict)}
+                prs += [p for p in cached.get("prs") or [] if isinstance(p, dict) and p.get("url") not in seen]
+        data = {"login": student.github_username, "repo": project.github_url,
+                "error": result.get("error"), "prs": prs}
         if row is None:
             row = FullStackGitCheck(student_id=student.id, team_id=team.id, result_json="{}")
             db.add(row)
@@ -453,6 +466,39 @@ async def refresh_git_checks(db: AsyncSession, student) -> list[dict]:
         out.append({"team_id": team.id, "project_title": team.project_title, **data})
     await db.commit()
     return out
+
+
+async def refresh_git_checks_for_team(team_id: int) -> None:
+    """Background job after a team submits its final: refresh_git_checks of THIS team for every member
+    with a GitHub login. Own DB session (the request's is closed by then), one short transaction per
+    member; every error is logged and swallowed, one member's failure does not stop the others. It
+    writes FullStackGitCheck.checked_at like the manual button does, so that button waits its usual
+    10 minutes after this run (the data is fresh anyway)."""
+    from types import SimpleNamespace
+
+    from app.db.database import AsyncSessionLocal
+    from app.models.team_project import TeamProjectMember
+    from app.models.user import Student
+    try:
+        async with AsyncSessionLocal() as db:
+            members = [SimpleNamespace(id=sid, github_username=login) for sid, login in (await db.execute(
+                select(Student.id, Student.github_username)
+                .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
+                .where(TeamProjectMember.team_id == team_id, Student.github_username.isnot(None),
+                       Student.github_username != "")
+                .order_by(Student.id)
+            )).all()]
+            await db.commit()
+            for member in members:
+                try:
+                    await refresh_git_checks(db, member, only_team_id=team_id)
+                    await db.commit()
+                except Exception:
+                    logger.exception("[fullstack-git] team=%s student=%s: automatic git check failed",
+                                     team_id, member.id)
+                    await db.rollback()
+    except Exception:
+        logger.exception("[fullstack-git] team=%s: automatic git check failed", team_id)
 
 
 _LOCKED: list = []   # every requirement is active since phase 2 PR-D

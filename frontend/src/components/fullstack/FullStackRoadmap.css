@@ -28,6 +28,7 @@
 
 .fsr-git { margin: 10px 0; font-size: 14px; }
 .fsr-git p { margin: 6px 0 0; }
+.fsr-git-warn { color:#fbbf72; }
 .fsr-btn-secondary { background: transparent; color: inherit; border: 1px solid currentColor; }
 .fsr-cert-pdf { margin-left:8px; }
 /* every option of an "all of" requirement (backends, CSS frameworks, AI providers) */
@@ -35,6 +36,11 @@
 .fsr-chip { border:1px dashed #5b638a; color:#9aa3c7; border-radius:999px; padding:1px 10px; font-size:.8rem; }
 .fsr-chip-done { border-style:solid; border-color:#3fb37f; color:#7fe0b0; }
 .fsr-chip-done::before { content:'✓ '; }
+/* «Kerakli kurslar»: one chip per certificate technology */
+.fsr-courses { margin:0 0 14px; }
+.fsr-courses .fsr-chips { margin:6px 0; }
+.fsr-courses p { margin:0; }
+.fsr-course-adv { border-style:solid; border-color:#3fb37f; color:#7fe0b0; }
 .fsr-dropped { margin:6px 0 0 30px; padding:0; list-style:none; display:flex; flex-direction:column; gap:2px; }
 /* solo capstone panel */
 .fsc { margin:14px 0; padding:14px; border-radius:14px; background:rgba(139,123,242,.08); border:1px solid rgba(139,123,242,.3); }

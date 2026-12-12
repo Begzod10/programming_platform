@@ -27,6 +27,7 @@ from app.models.project import Project
 from app.models.team_project import TeamProjectMember, TeamProjectTask, TeamProjectTeam
 from app.services import fullstack_capstone as fcap
 from app.services import fullstack_certificate as fc
+from app.services.fullstack_courses import required_courses
 from app.services.github_repo_service import parse_github_url
 from app.services.teacher_students import teacher_student_ids_subquery
 from app.services.notification_service import notify_fullstack_decided, notify_fullstack_defense_requested
@@ -84,7 +85,25 @@ async def _roadmap(db, student: Student) -> dict:
         github_username=student.github_username,
         git_checked_at=await _last_git_check(db, sid),
         stats={**(await _student_stats(db, [sid]))[sid], "next_step": _next_step(reqs)},
+        required_courses=await required_courses(db, sid),
+        teammates_without_github=await _teammates_without_github(db, sid),
     )
+
+
+async def _teammates_without_github(db, student_id) -> list[dict]:
+    """[{"project_title", "names"}] per finished team where NO teammate has a GitHub login: nobody there
+    can approve the student's PRs ("Git workflow"). One teammate with a login is enough. Display names only."""
+    out = []
+    for team, _final in await fc.qualifying_teams(db, student_id):
+        rows = (await db.execute(
+            select(Student.full_name, Student.username, Student.github_username)
+            .join(TeamProjectMember, TeamProjectMember.student_id == Student.id)
+            .where(TeamProjectMember.team_id == team.id, Student.id != student_id)
+            .order_by(Student.id)
+        )).all()
+        if rows and not any(login for _fn, _un, login in rows):
+            out.append({"project_title": team.project_title, "names": [fn or un for fn, un, _login in rows]})
+    return out
 
 
 @router.get("/me", response_model=FullStackMe)
