@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import './MyStudents.css';
 import { API_URL, useHttp, headers } from '../../../api/search/base';
+import { lastSeenLabel, lastSeenOf, lastSeenTime } from './lastSeen';
 
 /* Namespaced like AssignStudentsModal's `key={`group-${g.id}`}` — group and
  * flow ids are separate tables and can collide numerically, so the filter
@@ -33,7 +34,8 @@ const MyStudents = () => {
   const [loading, setLoading] = useState(true);
   const [search,  setSearch]  = useState('');
   const [classFilter, setClassFilter] = useState('all');
-  const [sortDir, setSortDir] = useState('asc');
+  /* key 'class' (class number) or 'seen' (Oxirgi kirish; asc = never / oldest first). */
+  const [sort, setSort] = useState({ key: 'class', dir: 'asc' });
 
   useEffect(() => {
     setLoading(true);
@@ -91,9 +93,20 @@ const MyStudents = () => {
         (s.username  || '').toLowerCase().includes(q)
       );
     });
-    const sign = sortDir === 'asc' ? 1 : -1;
-    return rows.sort((a, b) => sign * (a.minClassNumber - b.minClassNumber));
-  }, [allStudents, search, classFilter, sortDir]);
+    const sign = sort.dir === 'asc' ? 1 : -1;
+    const value = sort.key === 'seen' ? lastSeenTime : (s) => s.minClassNumber;
+    return rows.sort((a, b) => {
+      const va = value(a), vb = value(b);
+      return va === vb ? 0 : sign * (va < vb ? -1 : 1);
+    });
+  }, [allStudents, search, classFilter, sort]);
+
+  const toggleSort = (key) => setSort(cur => (
+    cur.key === key ? { key, dir: cur.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }
+  ));
+  const arrow = (key) => (
+    <span className={`ms-sort-arrow ${sort.key === key ? sort.dir : 'idle'}`}>▲</span>
+  );
 
   const handleOpenStudent = (studentId) => {
     navigate(`/teacher/students/${studentId}`);
@@ -154,10 +167,18 @@ const MyStudents = () => {
             <button
               type="button"
               className="ms-sort-btn"
-              onClick={() => setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))}
+              onClick={() => toggleSort('class')}
               title="Sinf raqami bo'yicha tartibni almashtirish"
             >
-              Sinf <span className={`ms-sort-arrow ${sortDir}`}>▲</span>
+              Sinf {arrow('class')}
+            </button>
+            <button
+              type="button"
+              className="ms-sort-btn"
+              onClick={() => toggleSort('seen')}
+              title="Birinchi bosish: hech qachon kirmaganlar va eng eskilari yuqorida"
+            >
+              Oxirgi kirish {arrow('seen')}
             </button>
           </div>
           <div className="ms-student-table-body">
@@ -165,12 +186,19 @@ const MyStudents = () => {
               <div
                 key={s.id}
                 className="ms-student-table-row"
+                data-testid="ms-student-row"
                 onClick={() => handleOpenStudent(s.id)}
               >
-                <span className="ms-std-name">{s.full_name || s.username || '—'}</span>
+                <span className="ms-std-name" data-testid="ms-name">{s.full_name || s.username || '—'}</span>
                 <span>{s.surname || '—'}</span>
                 <span className="ms-std-username">@{s.username}</span>
                 <span className="ms-std-class">{s.classNames.join(', ')}</span>
+                <span
+                  className={`ms-std-seen${lastSeenOf(s) ? '' : ' never'}`}
+                  title={lastSeenOf(s) ? new Date(lastSeenTime(s)).toLocaleString() : undefined}
+                >
+                  {lastSeenLabel(lastSeenOf(s))}
+                </span>
               </div>
             ))}
           </div>

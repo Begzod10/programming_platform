@@ -9,6 +9,7 @@ from app.schemas.user import UserCreate, UserUpdate
 from app.core.security import get_password_hash, verify_password, create_access_token, decode_access_token
 from app.db.session import get_db
 from app.services.gennis_service import GennisService
+from app.services.presence import mark_login
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +242,7 @@ async def login(db: AsyncSession, username: str, password: str):
             elif user.role == UserRole.student:
                 await GennisService.sync_student_data(db, user, gennis_data, system=source)
 
+            await mark_login(db, user)
             return {
                 "access_token": create_access_token(subject=user.id),
                 "token_type": "bearer",
@@ -270,6 +272,7 @@ async def login(db: AsyncSession, username: str, password: str):
             detail="Foydalanuvchi faol emas"
         )
 
+    await mark_login(db, user)
     return {
         "access_token": create_access_token(subject=user.id),
         "token_type": "bearer",

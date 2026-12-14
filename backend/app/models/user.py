@@ -141,6 +141,11 @@ class Student(Base):
         cannot edit them here); a local-only or demo account owns its own."""
         return bool(self.gennis_id or self.turon_id) and not self.is_demo
 
+    # Presence (app/services/presence.py): last successful login, and last authenticated request
+    # (throttled). Shown only to the student's own teachers; NULL = never seen since this shipped.
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

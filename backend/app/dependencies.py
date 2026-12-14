@@ -15,6 +15,7 @@ oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", aut
 
 
 from app.core.security import decode_access_token
+from app.services.presence import touch_last_seen
 
 
 def _enforce_demo_scope(user: Student, request: Request) -> None:
@@ -52,6 +53,7 @@ async def get_current_student_optional(
     user = result.scalars().first()
     if user is not None:
         _enforce_demo_scope(user, request)
+        await touch_last_seen(db, user)
     return user
 
 
@@ -85,6 +87,7 @@ async def get_current_student(
         )
 
     _enforce_demo_scope(user, request)
+    await touch_last_seen(db, user)
     return user
 
 

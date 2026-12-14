@@ -153,7 +153,7 @@
 .ms-student-table-head,
 .ms-student-table-row {
   display: grid;
-  grid-template-columns: 1.4fr 1.2fr 1.2fr 1.4fr;
+  grid-template-columns: 1.4fr 1.2fr 1.2fr 1.4fr 1fr;
   align-items: center;
   gap: 14px;
   padding: 14px 22px;
@@ -192,6 +192,10 @@
   transition: transform 0.2s;
 }
 .ms-sort-arrow.desc { transform: rotate(180deg); }
+.ms-sort-arrow.idle { opacity: 0.3; }
+
+.ms-std-seen { color: #666; white-space: nowrap; }
+.ms-std-seen.never { color: #c0392b; font-weight: 600; }
 
 .ms-student-table-body {
   display: flex;
@@ -669,6 +673,8 @@
     gap: 2px;
     padding: 12px 16px;
   }
+  .ms-std-seen { font-size: 12px; }
+  .ms-std-seen::before { content: 'Oxirgi kirish: '; color: #999; font-weight: 400; }
   .ms-std-class {
     font-size: 12px;
     color: #999;

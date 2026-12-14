@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 from datetime import datetime
 from typing import Optional, List
-from app.schemas.user import UserRead
+from app.schemas.user import UserRead, TeacherRosterStudent
 
 
 class GroupBase(BaseModel):
@@ -29,3 +29,8 @@ class GroupRead(GroupBase):
 
     class Config:
         from_attributes = True
+
+
+class GroupTeacherRead(GroupRead):
+    """GET /groups/ (the teacher's own groups only): students carry last login / last seen."""
+    students: List[TeacherRosterStudent] = []

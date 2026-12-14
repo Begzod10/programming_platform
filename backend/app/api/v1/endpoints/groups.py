@@ -4,7 +4,7 @@ from sqlalchemy import select
 from typing import List
 
 from app.dependencies import get_db, get_current_teacher
-from app.schemas.group import GroupCreate, GroupRead, GroupUpdate
+from app.schemas.group import GroupCreate, GroupRead, GroupTeacherRead, GroupUpdate
 from app.services.group_service import GroupService
 from app.models.user import Student
 from app.models.group import Group
@@ -23,7 +23,7 @@ async def create_new_group(
     return await service.create_group(payload)
 
 
-@router.get("/", response_model=List[GroupRead])
+@router.get("/", response_model=List[GroupTeacherRead])
 async def get_groups(
     db: AsyncSession = Depends(get_db),
     current_user: Student = Depends(get_current_teacher)
