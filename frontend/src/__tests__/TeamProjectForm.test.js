@@ -134,10 +134,10 @@ describe('Russian name and overview', () => {
         expect(body.description_ru).toBe('Поиск');
     });
 
-    test('empty Russian is sent as null (the backend translates it)', () => {
+    test('empty Russian is not sent (the backend translates it)', () => {
         const body = buildCreateBody({ ...base, titleRu: '  ' }, [1, 2], 3);
-        expect(body.title_ru).toBeNull();
-        expect(body.description_ru).toBeNull();
+        expect(body).not.toHaveProperty('title_ru');
+        expect(body).not.toHaveProperty('description_ru');
     });
 
     test('the optional Russian fields are labelled in both languages', () => {

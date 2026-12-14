@@ -177,15 +177,17 @@ export const formErrors = (form, ids, lang) => {
 
 export const buildCreateBody = (form, ids, groupId) => {
     const lead = Number(form.lead);
+    // Russian is sent only when typed: left out, the backend translates it in the background.
+    const titleRu = (form.titleRu || '').trim();
+    const descriptionRu = (form.descriptionRu || '').trim();
     return {
         group_id: Number(groupId),
         student_ids: ids,
         deadline_days: Number(form.deadlineDays),
         title: form.title.trim(),
         description: form.description.trim(),
-        // Empty Russian goes as null: the backend translates it in the background.
-        title_ru: (form.titleRu || '').trim() || null,
-        description_ru: (form.descriptionRu || '').trim() || null,
+        ...(titleRu ? { title_ru: titleRu } : {}),
+        ...(descriptionRu ? { description_ru: descriptionRu } : {}),
         spec: form.spec,
         lead_student_id: lead && ids.includes(lead) ? lead : null,
     };
