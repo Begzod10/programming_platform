@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.security import create_access_token, get_password_hash
+from app.services.presence import mark_login
 from app.models.user import Student, UserRole
 from app.services.auth_service import create_ranking
 
@@ -148,6 +149,7 @@ async def resolve_sso_login(db: AsyncSession, token: str) -> dict:
                 detail="Foydalanuvchi faol emas",
             )
 
+    await mark_login(db, user)
     return {
         "access_token": create_access_token(subject=user.id),
         "token_type": "bearer",

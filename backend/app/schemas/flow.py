@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 from datetime import datetime
 from typing import List
-from app.schemas.user import UserRead
+from app.schemas.user import UserRead, TeacherRosterStudent
 
 
 class FlowRead(BaseModel):
@@ -12,3 +12,9 @@ class FlowRead(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+
+class FlowTeacherRead(FlowRead):
+    """GET /flows/ (the teacher's own flows only): students carry last login / last seen."""
+    students: List[TeacherRosterStudent] = []

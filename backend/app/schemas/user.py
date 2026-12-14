@@ -250,6 +250,14 @@ class UserRead(BaseModel):
     )
 
 
+class TeacherRosterStudent(UserRead):
+    """A student as their own teacher sees them in the roster (GET /groups/, GET /flows/). The
+    presence fields live only here, never on UserRead: GET /groups/{id}, /auth/me and the student
+    endpoints all serialize UserRead."""
+    last_login_at: Optional[datetime] = None
+    last_seen_at: Optional[datetime] = None
+
+
 # --- AUTH SCHEMAS ---
 class UserLogin(BaseModel):
     username: str

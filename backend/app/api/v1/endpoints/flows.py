@@ -3,14 +3,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List
 
 from app.dependencies import get_db, get_current_teacher
-from app.schemas.flow import FlowRead
+from app.schemas.flow import FlowTeacherRead
 from app.services.flow_service import FlowService
 from app.models.user import Student
 
 router = APIRouter()
 
 
-@router.get("/", response_model=List[FlowRead])
+@router.get("/", response_model=List[FlowTeacherRead])
 async def get_flows(
     db: AsyncSession = Depends(get_db),
     current_user: Student = Depends(get_current_teacher)

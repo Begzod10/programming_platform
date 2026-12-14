@@ -137,6 +137,8 @@ async def get_current_user(
             detail="User faol emas"
         )
 
+    from app.services.presence import touch_last_seen
+    await touch_last_seen(db, user)
     return user
 
 
