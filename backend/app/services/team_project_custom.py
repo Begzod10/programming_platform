@@ -15,15 +15,21 @@ from typing import Optional
 
 from app.services import team_project_blueprints as B
 from app.services import team_project_bot_themes as _bots
-from app.services.team_project_constants import TECH_STACKS
+from app.services.team_project_constants import STATIC_STACK, TECH_STACKS
 
 CUSTOM_THEME = "custom"
+# "Backend yo'q": a frontend-only static site. Its stack key, backend "family" and blueprint kind are all "static".
+STATIC_FAMILY = "static"
 
 _WEB_METHODS = ("GET", "POST", "PUT", "DELETE")
 _BOT_TRIGGERS = {_bots.COMMAND: "/", _bots.CALLBACK: "cb:", _bots.FSM: "fsm:", _bots.JOB: "job:"}
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _STEM_RE = re.compile(r"^[a-z][a-z0-9_]{1,24}$")
 _RESERVED_PAGES = {"index", "api", "auth", "login", "styles"}
+_RESERVED_STATIC_PAGES = _RESERVED_PAGES | {"app"}
+STATIC_SKELETON = ["README.md", "frontend/index.html", "frontend/css/styles.css"]
+STATIC_SHARED_SCRIPT = "frontend/js/app.js"     # localStorage helpers, light/dark theme, navigation
+STATIC_RUN = {"frontend": "frontend/index.html ni brauzerda oching (yoki: cd frontend && python -m http.server 8080)"}
 _RESERVED_HANDLERS = {"start", "admin"}
 _RESERVED_COMMANDS = {"/start", "/help", "/stats"}
 
@@ -42,7 +48,10 @@ def _family(stack: dict) -> str:
 
 def stacks_for_spec(spec) -> list[dict]:
     """Every stack that matches the ticked frontend/backend ("auto" matches anything). A Telegram bot has no
-    frontend, so the frontend choice is ignored for it; "auto"/"auto" means a web project."""
+    frontend, so the frontend choice is ignored for it; "auto"/"auto" means a web project. "none" = a frontend-only static site (never
+    chosen by "auto")."""
+    if spec.backend == "none":
+        return [dict(STATIC_STACK)]
     if spec.backend == "aiogram":
         return [s for s in TECH_STACKS if s["key"] == "aiogram"]
     out = []
@@ -154,12 +163,39 @@ def _web_pages(stems: list[str]) -> list[str]:
     return files + ["frontend/login.html", "frontend/js/auth.js", "frontend/js/api.js", "frontend/css/styles.css"]
 
 
+def _static_pages(stems: list[str]) -> list[str]:
+    """The first page renders into index.html (a skeleton file); every other page has its own .html."""
+    files = [f"frontend/js/{stems[0]}.js"]
+    for stem in stems[1:]:
+        files += [f"frontend/{stem}.html", f"frontend/js/{stem}.js"]
+    return files + [STATIC_SHARED_SCRIPT]
+
+
+def _static_blueprint(generated: dict, errors: list[str]) -> dict:
+    """A frontend-only site: no endpoints, no server, no auth — pages, a shared script and localStorage data."""
+    entities = _check_entities(generated, errors)
+    pages = _check_stems(generated.get("pages"), key="pages", low=2, high=6, reserved=_RESERVED_STATIC_PAGES,
+                         errors=errors)
+    if errors:
+        raise CustomBlueprintInvalid(errors)
+    return {
+        "theme": CUSTOM_THEME, "backend_family": STATIC_FAMILY, "kind": "static",
+        "base_url": None, "cors": False, "auth": None,
+        "entities": entities, "storage": "localStorage", "endpoints": [],
+        "files": {"skeleton": list(STATIC_SKELETON), "backend": [], "frontend": _static_pages(pages)},
+        "run": dict(STATIC_RUN),
+        "requires": B.lesson_needs(CUSTOM_THEME, STATIC_FAMILY),
+    }
+
+
 def build_custom_blueprint(generated, family: str, frontend: Optional[str]) -> dict:
     """The AI's contract (see contract_prompt) -> a blueprint of the same shape as the hand-written ones.
     Raises CustomBlueprintInvalid with every problem found (fed back to the AI for a repair)."""
     if not isinstance(generated, dict):
         raise CustomBlueprintInvalid(["javob JSON obyekt bo'lishi kerak"])
     errors: list[str] = []
+    if family == STATIC_FAMILY:
+        return _static_blueprint(generated, errors)
     entities = _check_entities(generated, errors)
     if family == "aiogram":
         flows = _check_items(generated.get("flows"), key="flows", low=3, high=10, errors=errors, bot=True)
@@ -205,6 +241,8 @@ _DEFAULT_AI_PURPOSE = {"uz": "Foydalanuvchi kiritgan matndan qisqa va foydali xu
 
 def contract_prompt(title: str, description: str, family: str, frontend: Optional[str], member_count: int) -> str:
     """Asks the AI for the contract only (no tasks): what build_custom_blueprint validates."""
+    if family == STATIC_FAMILY:
+        return _static_contract_prompt(title, description, member_count)
     if family == "aiogram":
         shape = """{
   "entities": {"<jadval>": {"<maydon>": "<tur>"}},
@@ -238,6 +276,27 @@ O'qituvchi yozgan har bir funksiya shartnomada bo'lsin, ortiqchasini qo'shma. Fa
 - id: '<bo'lim>.<amal>' (masalan books.list), kichik lotin harflari, takrorlanmasin."""
 
 
+def _static_contract_prompt(title: str, description: str, member_count: int) -> str:
+    pages = min(6, max(2, member_count))
+    return f"""Sen tajribali dasturlash o'qituvchisisiz. {member_count} nafar o'quvchidan iborat jamoa BACKENDSIZ statik sayt
+quradi: HTML, CSS, oddiy JavaScript. Server ham, o'z API'si ham, login ham YO'Q (backend yo'q): ma'lumotlar brauzerning
+localStorage'ida saqlanadi, tashqi ma'lumot kerak bo'lsa ochiq (kalitsiz) API'ga fetch bilan murojaat qilinadi.
+
+LOYIHA: {title}
+O'QITUVCHI YOZGAN TALABLAR:
+{description}
+
+Faqat loyihaning SHARTNOMASINI yoz (vazifalar emas): localStorage'da saqlanadigan ma'lumot shakllari va sahifalar.
+O'qituvchi yozgan har bir funksiya biror sahifada bo'lsin, ortiqchasini qo'shma. Faqat JSON qaytar:
+{{
+  "entities": {{"<ma'lumot nomi>": {{"<maydon>": "<tur>"}}}},
+  "pages": ["<sahifa nomi>"]
+}}
+- entities: 1-8 ta — localStorage'dagi yozuvlar shakli (masalan kitob: key, title, shelf, rating, note).
+- pages: {pages}-6 ta sahifa nomi (lotin, kichik harf, '_'), birinchisi bosh sahifa (index.html); har a'zoga kamida
+  bitta sahifa tegishi uchun kamida {pages} ta. "app" nomi band (umumiy skript: localStorage, mavzu, navigatsiya)."""
+
+
 def contract_repair_prompt(prompt: str, previous, errors: list[str]) -> str:
     return (f"{prompt}\n\nOldingi javobing:\n{json.dumps(previous, ensure_ascii=False)[:6000]}\n\n"
             "Unda quyidagi xatolar bor, hammasini tuzatib, to'liq JSON ni qaytadan yoz:\n- " + "\n- ".join(errors))
@@ -257,11 +316,12 @@ def apply_spec(blueprint: dict, spec: dict, members: list[dict], history: Option
         css = spec.get("css", "auto")
         if css != "none":
             bp = B.add_css_framework(bp, members, history, tag=None if css == "auto" else css)
-        if spec.get("ai"):
+        if spec.get("ai") and bp.get("kind") != "static":     # a static site has no server for it
             if not bp.get("ai_purpose") and bp.get("theme") not in B.AI_PURPOSES:
                 bp = {**copy.deepcopy(bp), "ai_purpose": dict(_DEFAULT_AI_PURPOSE)}
             bp = B.add_ai_feature(bp, members, history, force=True)
-    force = {k: True for k in ("docker_ci", "tests") if spec.get(k)}
+    flags = ("tests",) if bp.get("kind") == "static" else ("docker_ci", "tests")
+    force = {k: True for k in flags if spec.get(k)}
     if force and bp.get("force") != force:
         bp = {**copy.deepcopy(bp), "force": force}
     return bp

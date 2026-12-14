@@ -1599,7 +1599,7 @@ async def finalize_team(
         )
 
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack)
-    technologies = [stack["frontend"], stack["backend"]] if stack else []
+    technologies = [t for t in (stack["frontend"], stack["backend"]) if t] if stack else []   # static: no backend
 
     project_service = ProjectService(db)
     if can_retry:

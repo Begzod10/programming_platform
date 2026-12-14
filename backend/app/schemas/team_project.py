@@ -55,7 +55,8 @@ class TeamProjectSpec(BaseModel):
     """The technologies a teacher ticked for a teacher-written project. "auto" = the platform picks
     (the same rotation as auto-formed teams), "none" = leave it out. See team_project_custom.py."""
     frontend: Literal["auto", "vanilla", "react_ts"] = "auto"
-    backend: Literal["auto", "flask", "django", "fastapi", "express", "aiogram"] = "auto"
+    # "none" = a frontend-only static site (HTML, CSS, vanilla JS, localStorage, public APIs via fetch).
+    backend: Literal["auto", "none", "flask", "django", "fastapi", "express", "aiogram"] = "auto"
     css: Literal["auto", "none", "css_tailwind", "css_bootstrap", "css_sass"] = "auto"
     ai: bool = False
     userbot: Literal["auto", "none", "userbot_telethon", "userbot_pyrogram"] = "auto"
@@ -66,6 +67,16 @@ class TeamProjectSpec(BaseModel):
     def _react_needs_a_js_or_fastapi_backend(self):
         if self.frontend == "react_ts" and self.backend in ("flask", "django"):
             raise ValueError("React + TypeScript faqat FastAPI yoki Express bilan ishlaydi")
+        if self.backend == "none":
+            # A static site has no server: these pieces live on the backend. Frontend tests (Jest) are fine.
+            needs_backend = [name for name, on in (
+                ("AI endpoint", self.ai), ("Docker + CI", self.docker_ci),
+                ("Userbot", self.userbot not in ("auto", "none")),
+                ("React + TypeScript", self.frontend == "react_ts"),
+            ) if on]
+            if needs_backend:
+                raise ValueError(f"Backend yo'q loyihada bo'lmaydi: {', '.join(needs_backend)} — "
+                                 "ular backend talab qiladi")
         return self
 
 

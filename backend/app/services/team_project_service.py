@@ -138,7 +138,7 @@ def stack_fits(stack: dict, skills: List[dict]) -> bool:
 
 def _family_of(stack: dict) -> Optional[str]:
     from app.services.team_project_blueprints import backend_family
-    return None if stack.get("kind") == "bot" else backend_family(stack["key"])
+    return backend_family(stack["key"]) if stack.get("kind") == "web" else None   # bots and static sites: none
 
 
 def pick_stacks_for_teams(

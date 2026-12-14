@@ -179,7 +179,14 @@ def course_in_area(course_title: str, area: str) -> bool:
 
 
 THEMES_BY_KEY = {t["key"]: t for t in THEMES}
-TECH_STACKS_BY_KEY = {s["key"]: s for s in TECH_STACKS}
+# A frontend-only static site ("Backend yo'q" in the teacher's form): only a teacher-written project gets it, so it is
+# NOT in TECH_STACKS (auto-formed teams never draw it) but is looked up by key like any stack. No backend family:
+# nothing in such a team counts toward the backend side of the Full Stack certificate.
+STATIC_STACK = {"key": "static", "kind": "static", "label": "HTML/CSS + Vanilla JS (backendsiz)",
+                "frontend": "HTML/CSS + Vanilla JS", "backend": "",
+                "requires": {"frontend": "javascript", "backend": []}}
+
+TECH_STACKS_BY_KEY = {s["key"]: s for s in TECH_STACKS + [STATIC_STACK]}
 REACT_TS = "react_ts"   # frontend_family of the React + TypeScript stacks
 
 

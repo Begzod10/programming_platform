@@ -32,10 +32,17 @@ BOT_LEAD_MESSAGE = (
 )
 
 
+STATIC_LEAD_MESSAGE = (
+    "Barcha vazifalar tasdiqlandi. Endi hamma sahifalarni BITTA repoga birlashtiring "
+    "(README'da saytni ochish yo'l-yo'rig'i bilan), index.html ni brauzerda ochib barcha sahifalar, "
+    "localStorage va mavzu almashtirish ishlashini tekshiring va shu repo havolasini yuborib yakuniy topshiring."
+)
+
+
 def lead_message(tech_stack: str | None) -> str:
-    from app.services.team_project_constants import TECH_STACKS
-    stack = next((x for x in TECH_STACKS if x["key"] == tech_stack), None)
-    return BOT_LEAD_MESSAGE if stack and stack.get("kind") == "bot" else LEAD_MESSAGE
+    from app.services.team_project_constants import TECH_STACKS_BY_KEY
+    kind = (TECH_STACKS_BY_KEY.get(tech_stack or "") or {}).get("kind")
+    return {"bot": BOT_LEAD_MESSAGE, "static": STATIC_LEAD_MESSAGE}.get(kind, LEAD_MESSAGE)
 
 
 async def unlock_integration_if_ready(db: AsyncSession, team_id: int) -> bool:

@@ -197,10 +197,34 @@ def _member_area_table(members_summary: list[dict]) -> str:
     )
 
 
+STATIC_RULE = ("- BACKEND YO'Q: bu serversiz statik sayt (HTML, CSS, oddiy JavaScript). Server, o'z API'si, login, baza "
+               "QO'SHILMAYDI; ma'lumotlar localStorage'da (umumiy yordamchi funksiyalar frontend/js/app.js da), tashqi "
+               "ma'lumot faqat ochiq (kalitsiz) API'dan fetch bilan olinadi. Sayt index.html ni brauzerda ochganda ishlaydi.")
+
+
+def _static_blueprint_block(blueprint: dict, members_summary: list[dict]) -> str:
+    files = blueprint["files"]
+    lead = skeleton_owner_index(members_summary, blueprint)
+    return f"""
+JAMOA SHARTNOMASI (TAYYOR — o'zgartirma, faqat vazifalarga bo'l):
+localStorage ma'lumotlari: {json.dumps(blueprint.get("entities") or {}, ensure_ascii=False)}
+FAYLLAR: skelet (rahbar, a'zo {lead}): {files['skeleton']} · frontend: {files['frontend']}
+
+SHARTNOMA QOIDALARI:
+{STATIC_RULE}
+- `interface_contract.produces` va `consumes` bo'sh ro'yxat bo'lsin (endpoint yo'q).
+- `interface_contract.files` — faqat yuqoridagi fayllardan; HAR BIR fayl aynan BITTA vazifada bo'lsin. Skelet fayllari faqat skelet egasining vazifasida bo'lsin.
+- `interface_contract.skill_area` — javascript (faqat markup/CSS bo'lsa html_css).
+- Har bir a'zo kamida bitta sahifaning JavaScript qismini oladi (ish adolatli bo'linsin).{chr(10) + css_rule(blueprint) if blueprint.get("css_framework") else ""}
+{_member_area_table(members_summary)}"""
+
+
 def _blueprint_block(blueprint: dict, members_summary: list[dict]) -> str:
     """The fixed contract the planner may split among members but never change."""
     if blueprint.get("kind") == "bot":
         return _bot_blueprint_block(blueprint, members_summary)
+    if blueprint.get("kind") == "static":
+        return _static_blueprint_block(blueprint, members_summary)
     endpoints = "\n".join(
         f"- {e['id']}: {e['method']} {e['path']}" + (" (token kerak)" if e["auth"] else "")
         + f" | so'rov: {json.dumps(e['request'], ensure_ascii=False)} | javob: {json.dumps(e['response'], ensure_ascii=False)}"
@@ -904,6 +928,13 @@ def _tests_criteria(blueprint: dict) -> tuple[str, str]:
 _TEST_GLOBS = {"flask": "backend/tests/test_{}*.py", "fastapi": "backend/tests/test_{}*.py",
                "django": "backend/api/tests/test_{}*.py", "express": "backend/tests/{}*.test.js"}
 _BOT_TEST_GLOB = "bot/tests/test_{}*.py"
+_STATIC_TEST_GLOB = "frontend/tests/{}.test.js"
+_STATIC_TESTS_CRITERIA = (
+    "Kamida 3 ta ma'noli avtomatik test (Jest) shu vazifaning JavaScript funksiyalarini tekshiradi "
+    "(masalan localStorage'ga saqlash, filtrlash, hisoblash)",
+    "Минимум 3 осмысленных автотеста (Jest) проверяют JavaScript-функции этой задачи "
+    "(например, сохранение в localStorage, фильтрацию, подсчёты)",
+)
 # family -> (the file whose owner designs the schema, the migrations glob that owner owns)
 _MIGRATIONS = {"flask": ("backend/models.py", "backend/migrations/versions/*.py"),
                "fastapi": ("backend/models.py", "backend/alembic/versions/*.py"),
@@ -925,9 +956,17 @@ def _stem(path: str) -> str:
     return parts[-2] if name == "index" and len(parts) > 1 else name
 
 
+def _static_test_files(files: list[str]) -> list[str]:
+    """A static site: one Jest file per page script the task owns (frontend/js/<stem>.js)."""
+    return [_STATIC_TEST_GLOB.format(f[len("frontend/js/"):-3]) for f in files
+            if f.startswith("frontend/js/") and f.endswith(".js")]
+
+
 def test_files_for(blueprint: dict, files: list[str]) -> list[str]:
     """One tests glob per backend (bot) code file the task owns (de-duplicated, in order) — skeleton files
-    only when the task has no other code file."""
+    only when the task has no other code file. A static site: one Jest file per page script."""
+    if blueprint.get("kind") == "static":
+        return _static_test_files(files)
     code = [f for f in files if _is_code_file(f, blueprint)]
     skeleton = set(blueprint.get("files", {}).get("skeleton") or [])
     own = [f for f in code if f not in skeleton] or code
@@ -992,6 +1031,13 @@ def _augment_fullstack(task: dict, files: list[str], is_docker_owner: bool, blue
     is_bot = blueprint.get("kind") == "bot"
     contract = task.setdefault("interface_contract", {})
     _own(task, scss_files_for(blueprint, files))
+    if blueprint.get("kind") == "static":
+        # No server: no Docker, OpenAPI or migrations. Frontend tests only when the teacher ticked them.
+        tests = _static_test_files(files) if force.get("tests") else []
+        if tests:
+            _own(task, tests)
+            add(task, *_STATIC_TESTS_CRITERIA)
+        return
     if not (advanced or force):
         return
     if is_docker_owner and (advanced or force.get("docker_ci")):
@@ -1046,7 +1092,8 @@ def augment_plan(plan: dict, members_summary: list[dict], blueprint: dict) -> No
             add(task, *_SKELETON_CRITERIA)
             if blueprint.get("kind") == "bot":
                 add(task, *_BOT_SKELETON_CRITERIA)
-        if any(f.startswith("frontend/") for f in files) and not any(f.startswith("backend/") for f in files):
+        if (blueprint.get("kind") != "static" and any(f.startswith("frontend/") for f in files)
+                and not any(f.startswith("backend/") for f in files)):
             add(task, *_MOCK_CRITERIA)
         ai = blueprint.get("ai")
         if ai and ai.get("file") in files:
