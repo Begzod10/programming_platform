@@ -29,7 +29,7 @@ from app.models.team_project import (
 from app.schemas.team_project import (
     TeamProjectCreate, TeamProjectRead, TeamRead, TaskRead, MemberRead,
     MyTeamProjectRead, TaskSubmitBody, ReassignBody, FinalizeBody, PeerRatingItem,
-    PeerRatingRead, MyPeerRatingRead, TeamEventRead, ManualPlanBody,
+    PeerRatingRead, MyPeerRatingRead, TeamEventRead, ManualPlanBody, TeamRussianBody,
     TeacherReviewBody, ExtendDeadlineBody, HistoryProjectRead, HistoryTeamRow, CandidateRead,
 )
 from app.services.fullstack_certificate import finished_team_ids, refresh_git_checks_for_team, team_is_finished
@@ -133,6 +133,7 @@ def _team_read(team: TeamProjectTeam, deadline_days: int) -> TeamRead:
         theme=team.theme, theme_label=theme["label"] if theme else team.theme,
         tech_stack=team.tech_stack, tech_stack_label=stack["label"] if stack else team.tech_stack,
         project_title=team.project_title, project_description=team.project_description,
+        project_title_ru=team.project_title_ru, project_description_ru=team.project_description_ru,
         lead_student_id=team.lead_student_id, final_project_id=team.final_project_id,
         generation_attempts=team.generation_attempts,
         closed_at=team.closed_at,
@@ -167,6 +168,7 @@ def _redact_team_read_for_other_student(team: TeamProjectTeam, deadline_days: in
         theme=team.theme, theme_label=theme["label"] if theme else team.theme,
         tech_stack=team.tech_stack, tech_stack_label=stack["label"] if stack else team.tech_stack,
         project_title=team.project_title, project_description=team.project_description,
+        project_title_ru=team.project_title_ru, project_description_ru=team.project_description_ru,
         lead_student_id=team.lead_student_id, final_project_id=team.final_project_id,
         generation_attempts=team.generation_attempts,
         closed_at=team.closed_at,
@@ -189,6 +191,7 @@ def _team_project_read(tp: TeamProject) -> TeamProjectRead:
     return TeamProjectRead(
         id=tp.id, group_id=tp.group_id, course_id=tp.course_id, status=tp.status.value,
         team_size=tp.team_size, deadline_days=tp.deadline_days, created_at=tp.created_at,
+        title=tp.title, title_ru=tp.title_ru, description=tp.description, description_ru=tp.description_ru,
         archived_at=tp.archived_at, can_archive=is_past(tp, utcnow()),
         teams=[_team_read(t, tp.deadline_days) for t in tp.teams],
     )
@@ -200,6 +203,7 @@ def _team_project_read_for_student(tp: TeamProject, my_team_id: int) -> TeamProj
     return TeamProjectRead(
         id=tp.id, group_id=tp.group_id, course_id=tp.course_id, status=tp.status.value,
         team_size=tp.team_size, deadline_days=tp.deadline_days, created_at=tp.created_at,
+        title=tp.title, title_ru=tp.title_ru, description=tp.description, description_ru=tp.description_ru,
         teams=[
             _team_read(t, tp.deadline_days) if t.id == my_team_id
             else _redact_team_read_for_other_student(t, tp.deadline_days)
@@ -424,6 +428,7 @@ async def create_assignment(
             db, group_id=body.group_id, course_id=body.course_id, teacher_id=teacher.id,
             deadline_days=body.deadline_days, student_ids=body.student_ids, title=body.title.strip(),
             description=body.description.strip(), spec=body.spec, lead_student_id=body.lead_student_id,
+            title_ru=body.title_ru, description_ru=body.description_ru,
         )
     else:
         tp = await create_team_project(
@@ -578,7 +583,8 @@ async def my_team_project_history(
                 members=[m.student.full_name or m.student.username for m in s.team.members] if is_mine else [],
             ))
         out.append(HistoryProjectRead(
-            team_project_id=tp.id, title=hist.project_title(tp, mine), status=tp.status.value,
+            team_project_id=tp.id, title=hist.project_title(tp, mine),
+            title_ru=hist.project_title_ru(tp, mine), status=tp.status.value,
             created_at=tp.created_at, total_teams=len(rows),
             finished_teams=sum(1 for r in rows if r.place is not None),
             my_place=next((r.place for r in rows if r.is_mine), None), teams=rows,
@@ -758,6 +764,9 @@ async def create_manual_plan(
 
     team.project_title = body.project_title
     team.project_description = body.project_description
+    # The old Russian described the old text; it is translated again in the background after the commit.
+    team.project_title_ru = None
+    team.project_description_ru = None
     team.ai_plan_json = None  # no AI plan exists for a manually-authored one
     team.plan_generated_at = utcnow()
     team.status = TeamStatus.working
@@ -785,6 +794,8 @@ async def create_manual_plan(
         payload_json=json.dumps({"teacher_id": teacher.id, "task_count": len(body.tasks)}),
     ))
     await db.commit()
+    from app.services.team_project_ru import fill_team_ru_standalone
+    spawn_background_task(fill_team_ru_standalone(team_id))
 
     tp = await _fetch_team_project(db, team.team_project_id)
     team_out = next(t for t in tp.teams if t.id == team_id)
@@ -1253,6 +1264,31 @@ async def close_team(
         actor_student_id=teacher.id, event_type="team_closed",
         payload_json=json.dumps({}),
     ))
+    await db.commit()
+    await broadcast_team(db, team_id)
+    await broadcast_project(db, team.team_project_id)
+    tp = await _fetch_team_project(db, team.team_project_id)
+    return _team_read(next(t for t in tp.teams if t.id == team_id), tp.deadline_days)
+
+
+# ── Teacher: Russian name / overview of a team ──────────────────────────────
+@router.patch("/teams/{team_id}/russian", response_model=TeamRead)
+async def edit_team_russian(
+        team_id: int, body: TeamRussianBody,
+        db: AsyncSession = Depends(get_db),
+        teacher: Student = Depends(get_current_teacher),
+):
+    """The teacher types or corrects what a Russian-UI student sees. Empty = show the Uzbek text. Where the
+    team shows the project's own title/overview (a teacher-written project), the project's Russian changes too."""
+    from app.services.team_project_ru import clean
+    team = await _load_owned_team(db, team_id, teacher)
+    tp = team.team_project
+    title_ru, description_ru = clean(body.project_title_ru), clean(body.project_description_ru)
+    team.project_title_ru, team.project_description_ru = title_ru, description_ru
+    if clean(team.project_title) and clean(team.project_title) == clean(tp.title):
+        tp.title_ru = title_ru
+    if clean(team.project_description) and clean(team.project_description) == clean(tp.description):
+        tp.description_ru = description_ru
     await db.commit()
     await broadcast_team(db, team_id)
     await broadcast_project(db, team.team_project_id)

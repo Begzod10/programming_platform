@@ -99,6 +99,9 @@ class TeamProjectCreate(BaseModel):
     spec: Optional[TeamProjectSpec] = None
     title: Optional[str] = Field(default=None, max_length=300)
     description: Optional[str] = Field(default=None, max_length=4000)
+    # Optional Russian name/overview; left empty, they are translated in the background.
+    title_ru: Optional[str] = Field(default=None, max_length=300)
+    description_ru: Optional[str] = Field(default=None, max_length=4000)
     lead_student_id: Optional[int] = None
 
     @model_validator(mode="after")
@@ -181,6 +184,9 @@ class TeamRead(BaseModel):
     tech_stack_label: Optional[str] = None
     project_title: Optional[str] = None
     project_description: Optional[str] = None
+    # Russian twins (None until filled — the UI then shows the Uzbek text).
+    project_title_ru: Optional[str] = None
+    project_description_ru: Optional[str] = None
     lead_student_id: Optional[int] = None
     final_project_id: Optional[int] = None
     generation_attempts: int = 0
@@ -212,6 +218,11 @@ class TeamProjectRead(BaseModel):
     team_size: int
     deadline_days: int
     created_at: datetime
+    # Teacher-written projects only (auto-formed ones have no project-level text; see TeamRead.project_title).
+    title: Optional[str] = None
+    title_ru: Optional[str] = None
+    description: Optional[str] = None
+    description_ru: Optional[str] = None
     # Teacher list only: archived_at is set once archived; can_archive is True when the project is over.
     archived_at: Optional[datetime] = None
     can_archive: bool = False
@@ -317,6 +328,12 @@ class ManualTaskItem(BaseModel):
     estimated_hours: int = Field(default=4, gt=0)
 
 
+class TeamRussianBody(BaseModel):
+    """Teacher edits what a Russian-UI student sees; empty = show the Uzbek text."""
+    project_title_ru: Optional[str] = Field(default=None, max_length=300)
+    project_description_ru: Optional[str] = Field(default=None, max_length=4000)
+
+
 class ManualPlanBody(BaseModel):
     project_title: str
     project_description: str = ""
@@ -343,6 +360,7 @@ class HistoryTeamRow(BaseModel):
 class HistoryProjectRead(BaseModel):
     team_project_id: int
     title: str
+    title_ru: Optional[str] = None
     status: str
     created_at: datetime
     total_teams: int

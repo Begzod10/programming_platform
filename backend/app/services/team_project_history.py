@@ -95,3 +95,8 @@ def summary(s: TeamStanding) -> tuple[str, str]:
 
 def project_title(tp: TeamProject, my_team: TeamProjectTeam) -> str:
     return my_team.project_title or tp.title or "Jamoaviy loyiha"
+
+
+def project_title_ru(tp: TeamProject, my_team: TeamProjectTeam):
+    """Russian twin of project_title — None when there is none (the UI then shows the Uzbek one)."""
+    return my_team.project_title_ru if my_team.project_title else tp.title_ru

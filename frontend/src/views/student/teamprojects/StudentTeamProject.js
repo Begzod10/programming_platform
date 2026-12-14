@@ -550,7 +550,7 @@ const StudentTeamProject = () => {
                             className={`stp-switcher-tab${e.my_team.id === team.id ? ' stp-switcher-tab--active' : ''}`}
                             onClick={() => { setSelectedTeamId(e.my_team.id); setRatingSubmitted(false); setMyRatings({}); setMyRatingsLoaded(false); setFinalUrl(''); }}
                         >
-                            {e.my_team.project_title || e.my_team.name}
+                            {pickLang(e.my_team, 'project_title', lang) || e.my_team.name}
                         </button>
                     ))}
                 </div>
@@ -564,8 +564,8 @@ const StudentTeamProject = () => {
                         {team.theme_label && <span className="stp-badge">{team.theme_label}</span>}
                         {team.tech_stack_label && <span className="stp-badge stp-badge--tech">{team.tech_stack_label}</span>}
                     </div>
-                    {team.project_title && <p className="stp-project-title">{team.project_title}</p>}
-                    {team.project_description && <p className="stp-project-desc">{team.project_description}</p>}
+                    {team.project_title && <p className="stp-project-title">{pickLang(team, 'project_title', lang)}</p>}
+                    {team.project_description && <p className="stp-project-desc">{pickLang(team, 'project_description', lang)}</p>}
                 </div>
             </div>
 

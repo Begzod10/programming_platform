@@ -558,6 +558,9 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
         # A teacher-written project keeps the teacher's title; the AI's description summarises the plan.
         team.project_title = tp.title if custom and tp.title else plan["project_title"]
         team.project_description = plan["project_description"]
+        # Russian twins (the teacher's own Russian title is reused); a failed translation leaves them empty.
+        from app.services.team_project_ru import fill_team_ru
+        await fill_team_ru(team, tp, force=True)
         team.ai_plan_json = json.dumps(plan)
         team.shared_contract_json = json.dumps(blueprint) if blueprint else None
         team.plan_generated_at = utcnow()

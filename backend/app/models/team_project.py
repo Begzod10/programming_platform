@@ -93,6 +93,10 @@ class TeamProject(Base):
     # Nullable until the AI plan is generated and applied per-team.
     title: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Russian name and overview: typed by the teacher or translated (app/services/team_project_ru.py).
+    # NULL until filled; the UI falls back to the Uzbek text.
+    title_ru: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    description_ru: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     status: Mapped[TeamProjectStatus] = mapped_column(
         Enum(TeamProjectStatus), default=TeamProjectStatus.planning, nullable=False,
@@ -187,6 +191,9 @@ class TeamProjectTeam(Base):
     # out of ai_plan_json below so list views can show it without parsing JSON.
     project_title: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     project_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # What a Russian-UI student sees instead (see team_project_ru.fill_team_ru); NULL → Uzbek is shown.
+    project_title_ru: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    project_description_ru: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # Per-team plan tracking — see the note on TeamProject above for why
     # these live here rather than on the parent project.

@@ -478,3 +478,31 @@ describe('StudentTeamProject — secret warnings from the AI review', () => {
     expect(screen.queryByRole('alert', { name: 'Xavfsizlik ogohlantirishi' })).not.toBeInTheDocument();
   });
 });
+
+describe('StudentTeamProject — project name and overview language', () => {
+  const team = { project_title: 'Kitob javoni', project_title_ru: 'Книжная полка',
+                 project_description: 'Kitoblar katalogi', project_description_ru: 'Каталог книг' };
+
+  test('Uzbek UI shows the Uzbek name and overview', async () => {
+    mockRequest.mockResolvedValueOnce([baseEntry(team)]);
+    render(<StudentTeamProject />);
+    expect(await screen.findByText('Kitoblar katalogi')).toBeInTheDocument();
+    expect(screen.queryByText('Каталог книг')).not.toBeInTheDocument();
+  });
+
+  test('Russian UI shows the Russian name and overview', async () => {
+    localStorage.setItem('lang', 'ru');
+    mockRequest.mockResolvedValueOnce([baseEntry(team)]);
+    render(<StudentTeamProject />);
+    expect(await screen.findByText('Каталог книг')).toBeInTheDocument();
+    expect(screen.getAllByText('Книжная полка').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Kitoblar katalogi')).not.toBeInTheDocument();
+  });
+
+  test('Russian UI falls back to Uzbek when there is no Russian text', async () => {
+    localStorage.setItem('lang', 'ru');
+    mockRequest.mockResolvedValueOnce([baseEntry({ ...team, project_title_ru: null, project_description_ru: '' })]);
+    render(<StudentTeamProject />);
+    expect(await screen.findByText('Kitoblar katalogi')).toBeInTheDocument();
+  });
+});

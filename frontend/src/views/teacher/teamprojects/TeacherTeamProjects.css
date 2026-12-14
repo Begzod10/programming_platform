@@ -541,3 +541,13 @@
 .ttp-btn--inline { padding: 6px 12px; font-size: 12px; margin: 0; width: auto; }
 .ttp-error { color: #b91c1c; font-weight: 600; margin: 0 0 12px; }
 
+
+/* Russian name/overview: optional fields in the create form, editor on the team detail page */
+.ttp-ru-fields { margin: 4px 0 14px; }
+.ttp-ru-fields > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #334155; margin-bottom: 6px; }
+.ttp-ru-fields .ttp-hint { display: block; margin-bottom: 8px; }
+.ttd-ru-line { font-size: 13px; color: #475569; margin: 0 0 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ttd-ru-label { font-weight: 700; color: #0f172a; }
+.ttd-ru-empty { color: #94a3b8; }
+.ttd-ru-edit { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin: 0 0 12px; }
+.ttd-ru-actions { display: flex; gap: 8px; justify-content: flex-end; }
