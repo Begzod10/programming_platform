@@ -287,8 +287,8 @@ async def _check_stacks(db, student_id):
     found = {}
     for t, team, p in await _qualifying(db, student_id, "backend"):
         key = team.tech_stack
-        if not key or key == "aiogram":
-            continue
+        if not key or key == "aiogram" or TECH_STACKS_BY_KEY.get(key, {}).get("kind") == "static":
+            continue      # a bot / a frontend-only site has no backend family
         family = backend_family(key) if key in TECH_STACKS_BY_KEY else key
         found.setdefault(family, _evidence(t, team, p))
     return _all_of(BACKEND_FAMILIES, found)

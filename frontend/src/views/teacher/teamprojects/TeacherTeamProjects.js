@@ -8,7 +8,7 @@ import FullStackPanel from './FullStackPanel';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { pickLang } from '../../../utils/pickLang';
 import {
-    CHOICES, DEFAULT_SPEC, MAX_TEAM, buildCreateBody, courseLine, disabledChoice, formErrors, missingTech,
+    CHOICES, DEFAULT_SPEC, MAX_TEAM, buildCreateBody, courseLine, disabledChoice, formErrors, isStatic, missingTech,
     normalizeSpec, txt,
 } from './teamProjectForm';
 import './TeacherTeamProjects.css';
@@ -46,6 +46,38 @@ const ChoiceGroup = ({ group, title, spec, setSpec, lang, withNone = false, note
         {note && <small className="ttp-tech-note">{note}</small>}
     </fieldset>
 );
+
+// The technology choices: frontend, backend (or none), CSS / userbot, extras. Choices that need something the
+// current pick rules out are disabled (see disabledChoice); normalizeSpec drops them from the spec.
+export const TechPicker = ({ spec, setSpec, lang }) => {
+    const isBot = spec.backend === 'aiogram';
+    return (
+        <div className="ttp-tech-grid">
+            <ChoiceGroup group="frontend" title={txt(lang, 'frontend')} spec={spec} setSpec={setSpec}
+                         lang={lang} note={spec.frontend === 'react_ts' ? txt(lang, 'reactNote') : null} />
+            <ChoiceGroup group="backend" title={txt(lang, 'backend')} spec={spec} setSpec={setSpec} lang={lang}
+                         note={isStatic(spec) ? txt(lang, 'staticNote') : null} />
+            {isBot
+                ? <ChoiceGroup group="userbot" title={txt(lang, 'userbot')} spec={spec} setSpec={setSpec}
+                               lang={lang} withNone />
+                : <ChoiceGroup group="css" title={txt(lang, 'css')} spec={spec} setSpec={setSpec}
+                               lang={lang} withNone />}
+            <fieldset className="ttp-tech-group">
+                <legend>{txt(lang, 'extras')}</legend>
+                {[['docker_ci', 'docker'], ['tests', 'tests'], ['ai', 'ai']].map(([key, label]) => {
+                    const off = disabledChoice(key, true, spec);
+                    return (
+                        <label key={key} className={`ttp-tech-option${off ? ' ttp-tech-option--off' : ''}`}>
+                            <input type="checkbox" checked={!!spec[key]} disabled={off}
+                                   onChange={e => setSpec(normalizeSpec({ ...spec, [key]: e.target.checked }))} />
+                            {txt(lang, label)}
+                        </label>
+                    );
+                })}
+            </fieldset>
+        </div>
+    );
+};
 
 const CandidateDetails = ({ candidate, lang }) => {
     if (!candidate) return null;
@@ -161,8 +193,6 @@ const CreateModal = ({ onClose, onCreated }) => {
         }
     };
 
-    const isBot = spec.backend === 'aiogram';
-
     return ReactDOM.createPortal(
         <div className="ttp-overlay" onClick={onClose}>
             <div className="ttp-modal ttp-modal--wide ttp-modal--create" onClick={e => e.stopPropagation()}>
@@ -199,29 +229,7 @@ const CreateModal = ({ onClose, onCreated }) => {
 
                     <div className="ttp-field">
                         <span>{txt(lang, 'tech')}</span>
-                        <div className="ttp-tech-grid">
-                            <ChoiceGroup group="frontend" title={txt(lang, 'frontend')} spec={spec} setSpec={setSpec}
-                                         lang={lang} note={spec.frontend === 'react_ts' ? txt(lang, 'reactNote') : null} />
-                            <ChoiceGroup group="backend" title={txt(lang, 'backend')} spec={spec} setSpec={setSpec} lang={lang} />
-                            {isBot
-                                ? <ChoiceGroup group="userbot" title={txt(lang, 'userbot')} spec={spec} setSpec={setSpec}
-                                               lang={lang} withNone />
-                                : <ChoiceGroup group="css" title={txt(lang, 'css')} spec={spec} setSpec={setSpec}
-                                               lang={lang} withNone />}
-                            <fieldset className="ttp-tech-group">
-                                <legend>{txt(lang, 'extras')}</legend>
-                                {[['docker_ci', 'docker'], ['tests', 'tests'], ['ai', 'ai']].map(([key, label]) => {
-                                    const off = key === 'ai' && disabledChoice('ai', true, spec);
-                                    return (
-                                        <label key={key} className={`ttp-tech-option${off ? ' ttp-tech-option--off' : ''}`}>
-                                            <input type="checkbox" checked={!!spec[key]} disabled={off}
-                                                   onChange={e => setSpec(normalizeSpec({ ...spec, [key]: e.target.checked }))} />
-                                            {txt(lang, label)}
-                                        </label>
-                                    );
-                                })}
-                            </fieldset>
-                        </div>
+                        <TechPicker spec={spec} setSpec={setSpec} lang={lang} />
                         {missing.length > 0 && (
                             <div className="ttp-tech-warn" role="alert">
                                 ⚠ {txt(lang, 'warnPrefix')}: <b>{missing.map(m => m.label).join(', ')}</b>. {txt(lang, 'warnTail')}

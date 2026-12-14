@@ -132,6 +132,8 @@ def lesson_needs(theme: str, family: str, frontend: str | None = None) -> dict:
     TypeScript courses, and the vanilla DOM lessons do not apply to it."""
     if family == "aiogram":
         return {"frontend": [], "backend": list(_AIOGRAM_BASE) + list(BOT_THEME_DATA.get(theme, {}).get("needs", []))}
+    if family == "static":    # a frontend-only site: pages built from localStorage and a public API
+        return {"frontend": [_DOM, _DYNAMIC, _STORAGE, _FETCH], "backend": []}
     # A teacher-written ("custom") project has no theme of its own: the basic DOM / fetch lessons.
     t = _THEME_NEEDS.get(theme, {"frontend": [_DOM, _FETCH, _DYNAMIC]})
     base = {"flask": _FLASK_BASE, "express": _EXPRESS_BASE, "django": _DJANGO_BASE, "fastapi": _FASTAPI_BASE}[family]
@@ -546,7 +548,7 @@ _REACT_BACKEND = {"react_fastapi": "fastapi", "react_express": "express"}
 def backend_family(stack_key: str) -> str:
     if stack_key in _REACT_BACKEND:
         return _REACT_BACKEND[stack_key]
-    return stack_key if stack_key in ("express", "django", "fastapi", "aiogram") else "flask"
+    return stack_key if stack_key in ("express", "django", "fastapi", "aiogram", "static") else "flask"
 
 
 def frontend_family(stack_key: str) -> str | None:

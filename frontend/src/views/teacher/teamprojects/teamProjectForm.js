@@ -22,6 +22,8 @@ const T = {
         extras: "Qo'shimcha", userbot: 'Userbot', auto: 'Avto', none: "Yo'q",
         ai: 'AI endpoint', docker: 'Docker + CI', tests: 'Avtomatik testlar', bot: 'Telegram bot',
         reactNote: 'React + TS faqat FastAPI yoki Express bilan',
+        noBackend: "Backend yo'q",
+        staticNote: "Backendsiz statik sayt: Full Stack sertifikatida faqat frontend ishi sifatida hisoblanadi",
         warnPrefix: 'Tanlanganlardan hech kim bu kursni tugatmagan',
         warnTail: "Baribir yaratish mumkin — vazifa eng yaqin a'zoga beriladi.",
         members: "Jamoa a'zolari (tanlanganlar = bitta jamoa)", selected: 'ta tanlandi',
@@ -50,6 +52,8 @@ const T = {
         extras: 'Дополнительно', userbot: 'Юзербот', auto: 'Авто', none: 'Нет',
         ai: 'AI-эндпоинт', docker: 'Docker + CI', tests: 'Автотесты', bot: 'Telegram-бот',
         reactNote: 'React + TS только с FastAPI или Express',
+        noBackend: 'Без бэкенда',
+        staticNote: 'Статический сайт без бэкенда: в сертификате Full Stack засчитывается только как фронтенд',
         warnPrefix: 'Никто из выбранных не прошёл этот курс',
         warnTail: 'Создать всё равно можно — задача достанется самому близкому участнику.',
         members: 'Участники (выбранные = одна команда)', selected: 'выбрано',
@@ -82,6 +86,8 @@ export const CHOICES = {
         { value: 'flask', label: 'Flask', areas: ['flask'] },
         { value: 'express', label: 'Node / Express', areas: ['node'] },
         { value: 'aiogram', labelKey: 'bot', label: 'Telegram bot (aiogram)', areas: ['aiogram'] },
+        // A frontend-only static site (HTML, CSS, vanilla JS, localStorage): nothing to warn about.
+        { value: 'none', labelKey: 'noBackend', label: "Backend yo'q", areas: [] },
     ],
     css: [
         { value: 'css_tailwind', label: 'Tailwind', areas: ['tailwind'] },
@@ -96,14 +102,18 @@ export const CHOICES = {
 
 const REACT_BACKENDS = ['fastapi', 'express'];
 const isBot = (spec) => spec.backend === 'aiogram';
+export const isStatic = (spec) => spec.backend === 'none';
 
+// `group` is a choice group, or an extras checkbox key ('ai', 'docker_ci', 'tests') with value true.
 export const disabledChoice = (group, value, spec) => {
-    if (value === 'auto' || value === 'none') return false;
+    if (value === 'auto' || (value === 'none' && group !== 'backend')) return false;
     if (group === 'frontend') {
-        return isBot(spec) || (value === 'react_ts' && ['django', 'flask'].includes(spec.backend));
+        return isBot(spec) || (value === 'react_ts' && (['django', 'flask'].includes(spec.backend) || isStatic(spec)));
     }
     if (group === 'backend') return spec.frontend === 'react_ts' && value !== 'aiogram' && !REACT_BACKENDS.includes(value);
-    if (group === 'css' || group === 'ai') return isBot(spec);
+    if (group === 'css') return isBot(spec);
+    if (group === 'ai') return isBot(spec) || isStatic(spec);
+    if (group === 'docker_ci') return isStatic(spec);   // a static site has no server to containerise
     if (group === 'userbot') return !isBot(spec);
     return false;
 };
@@ -115,6 +125,11 @@ export const normalizeSpec = (spec) => {
         s.frontend = 'auto';
         s.css = 'auto';
         s.ai = false;
+    } else if (isStatic(s)) {
+        s.userbot = 'auto';
+        s.ai = false;
+        s.docker_ci = false;
+        if (s.frontend === 'react_ts') s.frontend = 'auto';
     } else {
         s.userbot = 'auto';
         if (s.frontend === 'react_ts' && !REACT_BACKENDS.includes(s.backend) && s.backend !== 'auto') s.backend = 'auto';

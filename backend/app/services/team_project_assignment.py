@@ -400,7 +400,13 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
             lines.append(f"   Tayanadi: {t['depends_on']}-vazifa tayyor bo'lgach")
         lines.append(f"   A'zo xulosasi: <student_input>{m['summary']}</student_input>")
         blocks.append("\n".join(lines))
-    kind = f"{stack['label']} (frontendsiz Telegram bot)" if bot else f"{stack['frontend']} (frontend) va {stack['backend']} (backend)"
+    static = blueprint.get("kind") == "static"
+    if bot:
+        kind = f"{stack['label']} (frontendsiz Telegram bot)"
+    elif static:
+        kind = f"{stack['frontend']} (faqat frontend, backend yo'q — statik sayt)"
+    else:
+        kind = f"{stack['frontend']} (frontend) va {stack['backend']} (backend)"
     if is_react_blueprint(blueprint):
         tech_rule = (
             "- Frontend — React + TypeScript (Vite, react-router, oddiy CSS). Har sahifa `frontend/src/pages/*.tsx` dagi "
@@ -410,7 +416,9 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
     else:
         tech_rule = ("- Faqat a'zoning xulosasida uchraydigan texnologiyalardan foydalan; yangi framework yoki kutubxona "
                      "(Redux, TypeScript va h.k.) QO'SHMA.")
-    from app.services.team_project_planner import ai_rule, css_rule, userbot_rule
+    from app.services.team_project_planner import STATIC_RULE, ai_rule, css_rule, userbot_rule
+    if static:
+        tech_rule += "\n" + STATIC_RULE
     if blueprint.get("css_framework"):
         tech_rule += "\n" + css_rule(blueprint)
     elif not bot:

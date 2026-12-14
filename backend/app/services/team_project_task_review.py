@@ -222,7 +222,13 @@ def _clean_criteria_results(value) -> list:
     ]
 
 
-def _build_task_review_prompt(task: TeamProjectTask, code_block: str) -> str:
+_STATIC_REVIEW_NOTE = (
+    "\nLOYIHA TURI: backend yo'q — serversiz statik sayt (HTML, CSS, oddiy JavaScript). Server, o'z API'si, login "
+    "yoki baza YO'QLIGI kamchilik emas; ma'lumotlar localStorage'da, tashqi ma'lumot ochiq API'dan fetch bilan olinadi.\n"
+)
+
+
+def _build_task_review_prompt(task: TeamProjectTask, code_block: str, blueprint: Optional[dict] = None) -> str:
     criteria = json.loads(task.acceptance_criteria_json or "[]")
     contract = json.loads(task.interface_contract_json or "{}")
     if isinstance(contract, dict):
@@ -235,7 +241,7 @@ PASTDAGI ASL KOD asosida baholang — faqat tavsif yoki interfeys metadatasi bo'
 {_INJECTION_GUARD}
 
 VAZIFA: {task.title}
-TAVSIF: {task.description}
+TAVSIF: {task.description}{_STATIC_REVIEW_NOTE if (blueprint or {}).get("kind") == "static" else ""}
 KUTILGAN INTERFEYS: {json.dumps(contract, ensure_ascii=False)}
 QABUL MEZONLARI:
 {criteria_block}
@@ -378,7 +384,7 @@ async def _review(db: AsyncSession, task: TeamProjectTask) -> dict:
     facts = "" if code_unreadable else repo_facts(snapshot, blueprint)
     if facts:
         code_block = "\n" + facts + "\n" + code_block
-    prompt = _build_task_review_prompt(task, code_block)
+    prompt = _build_task_review_prompt(task, code_block, blueprint)
     submitted_at_before = task.submitted_at
 
     try:

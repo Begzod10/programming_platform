@@ -1,5 +1,5 @@
 import {
-    DEFAULT_SPEC, buildCreateBody, courseLine, disabledChoice, formErrors, missingTech, normalizeSpec, txt,
+    CHOICES, DEFAULT_SPEC, buildCreateBody, courseLine, disabledChoice, formErrors, missingTech, normalizeSpec, txt,
 } from '../views/teacher/teamprojects/teamProjectForm';
 
 const cand = (id, areas = {}, extra = {}) => ({ student_id: id, finished: [], current: null, areas, ...extra });
@@ -18,6 +18,44 @@ describe('disabledChoice', () => {
         expect(disabledChoice('css', 'css_sass', bot)).toBe(true);
         expect(disabledChoice('userbot', 'userbot_telethon', DEFAULT_SPEC)).toBe(true);
         expect(disabledChoice('userbot', 'userbot_telethon', bot)).toBe(false);
+    });
+});
+
+describe('no backend (frontend-only static site)', () => {
+    const none = { ...DEFAULT_SPEC, backend: 'none' };
+
+    test('"Backend yo\'q" is a backend choice, disabled only with React + TS', () => {
+        expect(CHOICES.backend.map(c => c.value)).toContain('none');
+        expect(disabledChoice('backend', 'none', DEFAULT_SPEC)).toBe(false);
+        expect(disabledChoice('backend', 'none', { ...DEFAULT_SPEC, frontend: 'react_ts' })).toBe(true);
+    });
+
+    test('options that need a backend are disabled, frontend tests and CSS stay', () => {
+        expect(disabledChoice('frontend', 'react_ts', none)).toBe(true);
+        expect(disabledChoice('frontend', 'vanilla', none)).toBe(false);
+        expect(disabledChoice('ai', true, none)).toBe(true);
+        expect(disabledChoice('docker_ci', true, none)).toBe(true);
+        expect(disabledChoice('tests', true, none)).toBe(false);
+        expect(disabledChoice('css', 'css_sass', none)).toBe(false);
+        expect(disabledChoice('docker_ci', true, DEFAULT_SPEC)).toBe(false);
+        expect(disabledChoice('ai', true, DEFAULT_SPEC)).toBe(false);
+    });
+
+    test('choosing it drops AI, Docker + CI and React', () => {
+        expect(normalizeSpec({ ...none, ai: true, docker_ci: true, tests: true, frontend: 'react_ts', css: 'css_sass' }))
+            .toEqual({ ...none, ai: false, docker_ci: false, tests: true, frontend: 'auto', css: 'css_sass' });
+    });
+
+    test('it is never warned about and the body sends backend "none"', () => {
+        expect(missingTech({ ...none, frontend: 'vanilla' }, [1], { 1: cand(1, { javascript: 1 }) })).toEqual([]);
+        const form = { title: 'Kitob javoni', description: 'Qidiruv', deadlineDays: '10', lead: '', spec: none };
+        expect(buildCreateBody(form, [1, 2], 3).spec.backend).toBe('none');
+    });
+
+    test('the Full Stack note exists in both languages', () => {
+        expect(txt('uz', 'staticNote')).toMatch(/frontend/);
+        expect(txt('ru', 'staticNote')).not.toBe(txt('uz', 'staticNote'));
+        expect(txt('uz', 'noBackend')).toBe("Backend yo'q");
     });
 });
 
