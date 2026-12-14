@@ -470,7 +470,12 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     # What each member still misses for the Full Stack certificate: steers who gets which piece (never which
     # technologies the team uses) and who builds Docker + CI.
     await _attach_wants(db, members_summary, blueprint)
-    prompt = _with_brief(_build_plan_prompt(theme.get("label", team.theme), stack, members_summary, blueprint), brief)
+    # The teacher's bullet / numbered lines: each must land in exactly one member's task (none listed -> no check).
+    from app.services import team_project_requirements as R
+    requirements = R.extract_requirements(brief) if custom else []
+    plan_brief = f"{brief}\n\n{R.requirements_rule(requirements)}" if requirements else brief
+    prompt = _with_brief(_build_plan_prompt(theme.get("label", team.theme), stack, members_summary, blueprint),
+                         plan_brief)
 
     team.generation_attempts += 1
     try:
@@ -489,7 +494,8 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
                 logger.warning("[team-planner] team=%d no deterministic split (%s); free-form planning", team_id, why)
         if skeleton is not None:
             prompt = _with_brief(
-                A.build_text_prompt(theme.get("label", team.theme), stack, members_summary, blueprint, skeleton), brief)
+                A.build_text_prompt(theme.get("label", team.theme), stack, members_summary, blueprint, skeleton),
+                plan_brief)
             build_repair = A.build_text_repair_prompt
             to_plan = lambda parsed_: A.merge_texts(skeleton, parsed_)  # noqa: E731
         else:
@@ -511,6 +517,9 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
             plan_errors = validate_plan(plan, members_summary, require_level_match=True, blueprint=blueprint)
         if plan_errors:
             raise ValueError("; ".join(plan_errors))
+        plan, provider, requirements_added = await _ensure_requirements(
+            plan, parsed, provider, requirements, prompt=prompt, build_repair=build_repair, to_plan=to_plan,
+            members_summary=members_summary, blueprint=blueprint, plan_tokens=plan_tokens, team_id=team_id)
     except Exception as e:
         logger.warning("[team-planner] team=%d generation failed: %s", team_id, e)
         db.add(TeamProjectEvent(
@@ -565,8 +574,7 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
                 payload_json=json.dumps({"deadline_days": days, "recommended_days": recommended}),
             ))
         for order, task in enumerate(plan["tasks"]):
-            member_idx = task.get("assign_to_member_index", 0)
-            member_idx = member_idx if 0 <= member_idx < len(members) else order % len(members)
+            member_idx = _member_of(plan["tasks"], order, len(members))
             db.add(TeamProjectTask(
                 team_id=team.id,
                 assigned_student_id=members[member_idx].student_id,
@@ -583,6 +591,14 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
                 deadline_at=due[order],
             ))
 
+        if requirements_added:
+            # The AI left these out even after a repair: code appended them; the teacher sees which and where.
+            db.add(TeamProjectEvent(
+                team_project_id=team.team_project_id, team_id=team.id, event_type="plan_requirements_added",
+                payload_json=json.dumps({"requirements": list(requirements_added),
+                                         "students": [members[_member_of(plan["tasks"], i, len(members))].student_id
+                                                      for i in requirements_added.values()]}, ensure_ascii=False),
+            ))
         db.add(TeamProjectEvent(
             team_project_id=team.team_project_id, team_id=team.id,
             event_type="plan_generated",
@@ -612,6 +628,38 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     from app.api.v1.endpoints.team_project import broadcast_team, broadcast_project
     await broadcast_team(db, team_id)
     await broadcast_project(db, team_project_id)
+
+
+def _member_of(tasks: list[dict], order: int, member_count: int) -> int:
+    member_idx = tasks[order].get("assign_to_member_index", 0)
+    return member_idx if isinstance(member_idx, int) and 0 <= member_idx < member_count else order % member_count
+
+
+async def _ensure_requirements(plan: dict, parsed, provider, requirements: list[str], *, prompt: str, build_repair,
+                               to_plan, members_summary: list[dict], blueprint, plan_tokens: int, team_id: int):
+    """Every teacher requirement in some task (see team_project_requirements). Checked by code; ONE repair round
+    lists the missing ones; a repaired plan is taken only when it is still valid and misses less. What is still
+    missing is appended to the lightest-loaded member's task. Returns (plan, provider, {requirement: task index})."""
+    from app.services import team_project_requirements as R
+    if not requirements:
+        return plan, provider, {}
+    missing = R.uncovered(requirements, plan["tasks"])
+    if not missing:
+        return plan, provider, {}
+    try:
+        _, re_parsed, re_provider, _ = await call_chain(
+            build_repair(prompt, parsed, R.coverage_errors(missing)), max_tokens=plan_tokens, validator=parse_ai_json)
+        repaired = to_plan(re_parsed)
+        if not validate_plan(repaired, members_summary, require_level_match=True, blueprint=blueprint):
+            still = R.uncovered(requirements, repaired["tasks"])
+            if len(still) < len(missing):
+                plan, provider, missing = repaired, re_provider, still
+    except Exception as e:  # noqa: BLE001 — a failed repair keeps the valid plan; code appends what is missing
+        logger.warning("[team-planner] team=%d requirement repair failed: %s", team_id, e)
+    if not missing:
+        return plan, provider, {}
+    logger.warning("[team-planner] team=%d appending %d uncovered requirement(s)", team_id, len(missing))
+    return plan, provider, R.append_missing(plan["tasks"], missing)
 
 
 async def _attach_wants(db: AsyncSession, members_summary: list[dict], blueprint: Optional[dict]) -> None:
