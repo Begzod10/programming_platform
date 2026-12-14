@@ -11,6 +11,12 @@ describe('formatTeamEvent', () => {
       .toEqual({ label: 'AI reja yaratdi', detail: '3 ta vazifa (openai)' });
   });
 
+  test('plan_requirements_added lists the requirements code appended', () => {
+    const e = formatTeamEvent({ event_type: 'plan_requirements_added', payload: { requirements: ['Statistika sahifasi', 'Mavzu'] } });
+    expect(e.label).toMatch(/Talablar/);
+    expect(e.detail).toBe('Statistika sahifasi; Mavzu');
+  });
+
   test('plan_generation_failed surfaces the error text', () => {
     expect(formatTeamEvent({ event_type: 'plan_generation_failed', payload: { error: 'timeout' } }))
       .toEqual({ label: "AI reja yarata olmadi", detail: 'timeout' });
