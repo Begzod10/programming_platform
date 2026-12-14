@@ -29,7 +29,7 @@ function ProjectCard({ project, ru }) {
         <article className="tph-card">
             <header className="tph-card-head">
                 <div>
-                    <h3>{project.title}</h3>
+                    <h3>{(ru && project.title_ru) || project.title}</h3>
                     <p>{fmtDate(project.created_at, ru)} · {project.total_teams} {ru ? 'команд' : 'jamoa'}</p>
                 </div>
                 {mine && <PlaceBadge place={mine.place} ru={ru} />}

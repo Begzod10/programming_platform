@@ -376,6 +376,7 @@ async def _reachable_students(db: AsyncSession, teacher_id: int, student_ids: Li
 async def create_custom_team_project(
         db: AsyncSession, *, group_id: int, course_id: Optional[int], teacher_id: int, deadline_days: int,
         student_ids: List[int], title: str, description: str, spec, lead_student_id: Optional[int] = None,
+        title_ru: Optional[str] = None, description_ru: Optional[str] = None,
 ) -> TeamProject:
     """A teacher-written project: the picked students are ONE team; the stack follows the ticked technologies
     (see team_project_custom). Several such teams may come from one group, but a student is never in two open
@@ -416,15 +417,18 @@ async def create_custom_team_project(
                          past=[history.get(i, set()) for i in ids])
     lead_id = lead_student_id or _pick_lead(students, profiles_by_id)
 
+    from app.services.team_project_ru import clean, fill_project_ru_standalone
+    title_ru, description_ru = clean(title_ru), clean(description_ru)
     team_project = TeamProject(
         group_id=group_id, course_id=course_id, teacher_id=teacher_id, title=title, description=description,
+        title_ru=title_ru, description_ru=description_ru,
         team_size=len(students), deadline_days=deadline_days, spec_json=spec.model_dump_json(),
     )
     db.add(team_project)
     await db.flush()
     team = TeamProjectTeam(
         team_project_id=team_project.id, name="Team 1", theme=CUSTOM_THEME, tech_stack=stack["key"],
-        project_title=title, project_description=description, unmet_lessons_json="[]",
+        project_title=title, project_description=description, project_title_ru=title_ru, unmet_lessons_json="[]",
     )
     db.add(team)
     await db.flush()
@@ -447,6 +451,9 @@ async def create_custom_team_project(
 
     from app.services.team_project_planner import generate_plan_for_team_standalone
     spawn_background_task(generate_plan_for_team_standalone(team.id))
+    if title_ru is None or description_ru is None:
+        # Russian the teacher did not type is translated in the background; on failure it stays empty.
+        spawn_background_task(fill_project_ru_standalone(team_project.id))
     return team_project
 
 

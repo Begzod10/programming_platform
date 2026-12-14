@@ -39,6 +39,9 @@ const T = {
         needTitle: 'Loyiha nomini yozing', needDescription: "Loyihada nimalar bo'lishini yozing",
         needTwo: "Kamida 2 ta o'quvchi tanlang", tooMany: `Bitta jamoada ko'pi bilan ${MAX_TEAM} ta o'quvchi`,
         needGroup: "Kamida bitta o'quvchi biror guruhga tegishli bo'lishi kerak",
+        ruSection: 'Ruscha nom va tavsif (ixtiyoriy)',
+        ruHint: "Bo'sh qoldirsangiz, avtomatik tarjima qilinadi. Rus tilidagi o'quvchilar shu matnni ko'radi.",
+        nameRu: 'Loyiha nomi (ruscha)', descriptionRu: 'Tavsif (ruscha)',
     },
     ru: {
         title: 'Командный проект',
@@ -69,6 +72,9 @@ const T = {
         needTitle: 'Напишите название проекта', needDescription: 'Опишите, что должно быть в проекте',
         needTwo: 'Выберите минимум 2 ученика', tooMany: `В одной команде не больше ${MAX_TEAM} учеников`,
         needGroup: 'Хотя бы один ученик должен состоять в группе',
+        ruSection: 'Название и описание на русском (необязательно)',
+        ruHint: 'Если оставить пустым, переведём автоматически. Ученики с русским интерфейсом увидят этот текст.',
+        nameRu: 'Название проекта (рус.)', descriptionRu: 'Описание (рус.)',
     },
 };
 
@@ -177,6 +183,9 @@ export const buildCreateBody = (form, ids, groupId) => {
         deadline_days: Number(form.deadlineDays),
         title: form.title.trim(),
         description: form.description.trim(),
+        // Empty Russian goes as null: the backend translates it in the background.
+        title_ru: (form.titleRu || '').trim() || null,
+        description_ru: (form.descriptionRu || '').trim() || null,
         spec: form.spec,
         lead_student_id: lead && ids.includes(lead) ? lead : null,
     };

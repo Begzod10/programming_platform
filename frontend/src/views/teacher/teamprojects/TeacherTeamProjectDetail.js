@@ -7,6 +7,8 @@ import { formatTeamEvent } from './formatTeamEvent';
 import { isStuckWithNoManualPlan } from './isStuckWithNoManualPlan';
 import { useTranslation } from '../../../i18n/useTranslation';
 import { visibleTeams } from './visibleTeams';
+import { pickLang } from '../../../utils/pickLang';
+import TeamRussianEditor from './TeamRussianEditor';
 import { Avatar, TaskCard, fmtDate } from './TeacherTaskCard';
 import { localizeTeamProjectError } from '../../student/teamprojects/teamProjectErrors';
 import './TeacherTeamProjects.css';
@@ -539,9 +541,10 @@ const TeacherTeamProjectDetail = () => {
                             <span aria-hidden="true">⚠️</span> Reja yaratilmadi — qo'lda reja tuzish kerak
                         </div>
                     )}
-                    {team.project_title && <p className="ttp-project-title">{team.project_title}</p>}
+                    {team.project_title && <p className="ttp-project-title">{pickLang(team, 'project_title', lang)}</p>}
                     <UnmetLessons lessons={team.unmet_lessons} ru={false} audience="teacher" />
-                    {team.project_description && <p className="ttd-project-desc">{team.project_description}</p>}
+                    {team.project_description && <p className="ttd-project-desc">{pickLang(team, 'project_description', lang)}</p>}
+                    {team.project_title && <TeamRussianEditor team={team} request={request} onSaved={reload} lang={lang} />}
                     <div className="ttd-members">
                         {team.members.map(m => (
                             <span key={m.student_id} className={`ttd-member${m.role === 'lead' ? ' ttd-member--lead' : ''}`}>

@@ -203,6 +203,11 @@ async def _reconcile_indexes(conn) -> None:
         text("ALTER TABLE team_project_tasks ADD COLUMN IF NOT EXISTS review_failed_at TIMESTAMP WITH TIME ZONE"),
         # 2026-12-11: teacher-written team projects — the ticked technologies (JSON). Nullable.
         text("ALTER TABLE IF EXISTS team_projects ADD COLUMN IF NOT EXISTS spec_json TEXT"),
+        # 2026-12-14: Russian name and overview of a team project (app/services/team_project_ru.py). Nullable.
+        text("ALTER TABLE IF EXISTS team_projects ADD COLUMN IF NOT EXISTS title_ru VARCHAR(300)"),
+        text("ALTER TABLE IF EXISTS team_projects ADD COLUMN IF NOT EXISTS description_ru TEXT"),
+        text("ALTER TABLE IF EXISTS team_project_teams ADD COLUMN IF NOT EXISTS project_title_ru VARCHAR(300)"),
+        text("ALTER TABLE IF EXISTS team_project_teams ADD COLUMN IF NOT EXISTS project_description_ru TEXT"),
         # 2026-12-10: GitHub login on the profile (Full Stack "Git workflow"). Nullable; unique once set.
         text("ALTER TABLE students ADD COLUMN IF NOT EXISTS github_username VARCHAR(39)"),
         text("CREATE UNIQUE INDEX IF NOT EXISTS ux_students_github_username ON students (github_username)"),

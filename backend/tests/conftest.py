@@ -152,6 +152,16 @@ def full_team_project_skills(request):
         yield
 
 
+# ── 4d. Team projects: no real UZ→RU translation calls ────────────────────────
+
+@pytest.fixture(autouse=True)
+def no_team_project_translation():
+    """app.services.team_project_ru translates a project's name/overview with a real AI provider. Tests get
+    "translation unavailable" (None); a test that checks the Russian text patches it itself."""
+    with patch("app.services.team_project_ru.translate_text_with_ai", new=AsyncMock(return_value=None)):
+        yield
+
+
 # ── 5. Per-test fixtures ───────────────────────────────────────────────────────
 
 @pytest_asyncio.fixture

@@ -110,6 +110,8 @@ const CreateModal = ({ onClose, onCreated }) => {
     const [groupId, setGroupId] = useState('');
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
+    const [titleRu, setTitleRu] = useState('');
+    const [descriptionRu, setDescriptionRu] = useState('');
     const [spec, setSpec] = useState(DEFAULT_SPEC);
     const [deadlineDays, setDeadlineDays] = useState(14);
     const [lead, setLead] = useState('');
@@ -172,7 +174,7 @@ const CreateModal = ({ onClose, onCreated }) => {
     };
 
     const submit = async () => {
-        const form = { title, description, deadlineDays, lead, spec };
+        const form = { title, description, titleRu, descriptionRu, deadlineDays, lead, spec };
         const problems = formErrors(form, selectedIds, lang);
         if (problems.length) { setError(problems.join('. ')); return; }
         const derivedGroupId = inferGroupId();
@@ -226,6 +228,19 @@ const CreateModal = ({ onClose, onCreated }) => {
                         <textarea className="ttp-textarea" rows={3} maxLength={4000} value={description}
                                   placeholder={txt(lang, 'descriptionPh')} onChange={e => setDescription(e.target.value)} />
                     </label>
+                    <details className="ttp-ru-fields" open={!!(titleRu || descriptionRu)}>
+                        <summary>{txt(lang, 'ruSection')}</summary>
+                        <small className="ttp-hint">{txt(lang, 'ruHint')}</small>
+                        <label className="ttp-field">
+                            <span>{txt(lang, 'nameRu')}</span>
+                            <input value={titleRu} maxLength={300} onChange={e => setTitleRu(e.target.value)} />
+                        </label>
+                        <label className="ttp-field">
+                            <span>{txt(lang, 'descriptionRu')}</span>
+                            <textarea className="ttp-textarea" rows={2} maxLength={4000} value={descriptionRu}
+                                      onChange={e => setDescriptionRu(e.target.value)} />
+                        </label>
+                    </details>
 
                     <div className="ttp-field">
                         <span>{txt(lang, 'tech')}</span>
@@ -392,7 +407,7 @@ const TeamCard = ({ team, onRegenerate, onOpen, showName = true, lang }) => (
             {team.theme_label && <span className="ttp-badge">{team.theme_label}</span>}
             {team.tech_stack_label && <span className="ttp-badge ttp-badge--tech">{team.tech_stack_label}</span>}
         </div>
-        {team.project_title && <p className="ttp-project-title">{team.project_title}</p>}
+        {team.project_title && <p className="ttp-project-title">{pickLang(team, 'project_title', lang)}</p>}
         <div className="ttp-members">
             {team.members.map(m => (
                 <span key={m.student_id} className={`ttp-member${m.role === 'lead' ? ' ttp-member--lead' : ''}`}>

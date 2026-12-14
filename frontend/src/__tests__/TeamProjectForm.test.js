@@ -124,3 +124,24 @@ describe('formErrors and buildCreateBody', () => {
         expect(txt('xx', 'title')).toBe(txt('uz', 'title'));
     });
 });
+
+describe('Russian name and overview', () => {
+    const base = { title: ' Kitob javoni ', description: 'Qidiruv', deadlineDays: '10', lead: '', spec: DEFAULT_SPEC };
+
+    test('typed Russian is sent trimmed', () => {
+        const body = buildCreateBody({ ...base, titleRu: ' Книжная полка ', descriptionRu: 'Поиск ' }, [1, 2], 3);
+        expect(body.title_ru).toBe('Книжная полка');
+        expect(body.description_ru).toBe('Поиск');
+    });
+
+    test('empty Russian is sent as null (the backend translates it)', () => {
+        const body = buildCreateBody({ ...base, titleRu: '  ' }, [1, 2], 3);
+        expect(body.title_ru).toBeNull();
+        expect(body.description_ru).toBeNull();
+    });
+
+    test('the optional Russian fields are labelled in both languages', () => {
+        expect(txt('uz', 'ruSection')).toMatch(/ixtiyoriy/);
+        expect(txt('ru', 'ruSection')).not.toBe(txt('uz', 'ruSection'));
+    });
+});
