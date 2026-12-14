@@ -12,6 +12,7 @@ const EVENT_LABELS = {
     team_formed: 'Jamoa tuzildi',
     plan_generated: 'AI reja yaratdi',
     plan_generation_failed: "AI reja yarata olmadi",
+    plan_requirements_added: "Talablar vazifalarga avtomatik qo'shildi",
     plan_created_manually: "O'qituvchi qo'lda reja tuzdi",
     task_reassigned: 'Vazifa qayta tayinlandi',
     team_finalized: 'Jamoa loyihani yakunladi',
@@ -40,6 +41,10 @@ export function formatTeamEvent(event) {
             break;
         case 'plan_generation_failed':
             detail = p.error || '';
+            break;
+        case 'plan_requirements_added':
+            // The AI left these teacher requirements out; code appended them to the lightest member's task.
+            detail = (p.requirements || []).join('; ');
             break;
         case 'plan_created_manually':
             detail = `${p.task_count ?? '?'} ta vazifa`;
