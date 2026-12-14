@@ -64,9 +64,8 @@ export const branchQueryId = () => {
 };
 
 // ── HTTP hook ──
-// Routes every request through axiosInstance so the 401 → refresh-token
-// interceptor actually fires. Previously this used raw fetch() and the
-// refresh flow was dead code.
+// Routes every request through axiosInstance so its auth header and 401 →
+// logout interceptor apply. Previously this used raw fetch().
 export const useHttp = () => {
     const request = useCallback(async (url, method = 'GET', body = null, customHeaders = null) => {
         // Body shape compatibility: existing callers pass either an object,
@@ -143,18 +142,4 @@ export const ParamUrl = (params = {}) => {
             return `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`;
         })
         .join('&');
-};
-
-// ── Token helpers (refresh token flow) ──
-export const getRefreshToken = () => localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token');
-
-export const setTokens = (accessToken, refreshToken) => {
-    if (accessToken) localStorage.setItem('token', accessToken);
-    if (refreshToken) localStorage.setItem('refresh_token', refreshToken);
-};
-
-export const clearTokens = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refresh_token');
-    localStorage.removeItem('user');
 };

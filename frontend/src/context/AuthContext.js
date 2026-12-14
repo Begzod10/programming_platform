@@ -3,7 +3,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useMemo } 
 // Centralized auth context — manages user state, login, logout.
 // Token presence is tracked in React state (not read from localStorage on
 // every render), so isAuthenticated correctly re-computes when the token
-// is cleared from another tab or by the Axios refresh-token interceptor.
+// is cleared from another tab or by the Axios 401 interceptor.
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
@@ -28,19 +28,19 @@ export function AuthProvider({ children }) {
     // ── Login: store tokens + user in localStorage (remember) or sessionStorage ──
     const login = useCallback((response, remember = true) => {
         const accessToken = response.access_token || response.token || response.access;
-        const refreshToken = response.refresh_token;
         const userData = response.user || response;
 
         const storage = remember ? localStorage : sessionStorage;
         const other   = remember ? sessionStorage : localStorage;
 
-        // Clear the other storage so stale tokens don't linger
+        // Clear the other storage so stale tokens don't linger (refresh_token
+        // is a leftover of older builds — the backend never issues one)
         other.removeItem('token');
         other.removeItem('refresh_token');
+        storage.removeItem('refresh_token');
         other.removeItem('user');
 
         if (accessToken) storage.setItem('token', accessToken);
-        if (refreshToken) storage.setItem('refresh_token', refreshToken);
         storage.setItem('user', JSON.stringify(userData));
 
         setUser(userData);

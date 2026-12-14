@@ -12,18 +12,6 @@ const axiosInstance = axios.create({
     headers: { 'Content-Type': 'application/json' },
 });
 
-// ── Flag to prevent multiple simultaneous refresh attempts ──
-let isRefreshing = false;
-let failedQueue = [];
-
-const processQueue = (error, token = null) => {
-    failedQueue.forEach(({ resolve, reject }) => {
-        if (error) reject(error);
-        else resolve(token);
-    });
-    failedQueue = [];
-};
-
 // ── Request interceptor: attach access token ──
 // Endpoints whose responses carry teacher-authored natural-language
 // content. We auto-append ?lang=ru|uz so the backend can lazily translate
@@ -58,83 +46,26 @@ axiosInstance.interceptors.request.use(
     (error) => Promise.reject(error)
 );
 
-// ── Response interceptor: handle 401 + refresh token flow ──
+// ── Response interceptor: an expired/invalid session logs out cleanly ──
+// The backend issues only a short-lived access token (no refresh token, no
+// /auth/refresh route), so a 401 means the session is over: clear auth data
+// from both storages (including any `refresh_token` left by older builds)
+// and let AuthContext log out, which sends the user to /login.
+// Auth endpoints are excluded — a 401 there is a wrong password / bad SSO
+// token that the form itself reports.
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/sso', '/auth/demo'];
+const AUTH_KEYS = ['token', 'refresh_token', 'user'];
+
 axiosInstance.interceptors.response.use(
     (response) => response,
-    async (error) => {
-        const originalRequest = error.config;
-
-        // Only attempt refresh on 401 and if we haven't already retried
-        if (error.response?.status === 401 && !originalRequest._retry) {
-            // Don't try to refresh if this IS the refresh request or login/register
-            const url = originalRequest.url || '';
-            if (url.includes('/auth/refresh') || url.includes('/auth/login') || url.includes('/auth/register')) {
-                return Promise.reject(error);
+    (error) => {
+        const url = error.config?.url || '';
+        if (error.response?.status === 401 && !AUTH_ENDPOINTS.some((p) => url.includes(p))) {
+            for (const storage of [localStorage, sessionStorage]) {
+                AUTH_KEYS.forEach((k) => storage.removeItem(k));
             }
-
-            if (isRefreshing) {
-                // Queue this request until refresh completes
-                return new Promise((resolve, reject) => {
-                    failedQueue.push({ resolve, reject });
-                }).then((token) => {
-                    originalRequest.headers['Authorization'] = `Bearer ${token}`;
-                    return axiosInstance(originalRequest);
-                });
-            }
-
-            originalRequest._retry = true;
-            isRefreshing = true;
-
-            const useLocal = !!localStorage.getItem('refresh_token');
-            const refreshToken = localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token');
-            const tokenStorage = useLocal ? localStorage : sessionStorage;
-
-            if (!refreshToken) {
-                // No refresh token available — force logout
-                isRefreshing = false;
-                processQueue(error);
-                // Dispatch custom event so AuthContext can handle logout
-                window.dispatchEvent(new Event('auth:logout'));
-                return Promise.reject(error);
-            }
-
-            try {
-                const response = await axios.post(`${API_URL}v1/auth/refresh`, {
-                    refresh_token: refreshToken,
-                });
-
-                const newAccessToken = response.data.access_token || response.data.token || response.data.access;
-                const newRefreshToken = response.data.refresh_token;
-
-                if (newAccessToken) {
-                    tokenStorage.setItem('token', newAccessToken);
-                }
-                if (newRefreshToken) {
-                    tokenStorage.setItem('refresh_token', newRefreshToken);
-                }
-
-                isRefreshing = false;
-                processQueue(null, newAccessToken);
-
-                // Retry the original request with new token
-                originalRequest.headers['Authorization'] = `Bearer ${newAccessToken}`;
-                return axiosInstance(originalRequest);
-            } catch (refreshError) {
-                isRefreshing = false;
-                processQueue(refreshError);
-
-                // Refresh failed — clear tokens from both storages and force logout
-                localStorage.removeItem('token');
-                localStorage.removeItem('refresh_token');
-                localStorage.removeItem('user');
-                sessionStorage.removeItem('token');
-                sessionStorage.removeItem('refresh_token');
-                sessionStorage.removeItem('user');
-                window.dispatchEvent(new Event('auth:logout'));
-                return Promise.reject(refreshError);
-            }
+            window.dispatchEvent(new Event('auth:logout'));
         }
-
         return Promise.reject(error);
     }
 );
