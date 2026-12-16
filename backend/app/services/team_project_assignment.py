@@ -398,6 +398,9 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
             lines.append("   Foydalanadi (boshqa a'zo yozgan): " + ", ".join(c["consumes"]))
         if t["depends_on"]:
             lines.append(f"   Tayanadi: {t['depends_on']}-vazifa tayyor bo'lgach")
+        if c["skill_area"] in ("html_css", "css_frameworks") and not bot:
+            lines.append("   Faqat HTML/CSS: bu a'zoga JavaScript (fetch, localStorage, DOM, JS testlari, API'dan ma'lumot "
+                         "olish) YOZILMAYDI — sahifa tuzilmasi va stili, skriptlar ulanadigan elementlarga id/class.")
         lines.append(f"   A'zo xulosasi: <student_input>{m['summary']}</student_input>")
         blocks.append("\n".join(lines))
     static = blueprint.get("kind") == "static"
@@ -416,9 +419,9 @@ def build_text_prompt(theme_label: str, stack: dict, members: list[dict], bluepr
     else:
         tech_rule = ("- Faqat a'zoning xulosasida uchraydigan texnologiyalardan foydalan; yangi framework yoki kutubxona "
                      "(Redux, TypeScript va h.k.) QO'SHMA.")
-    from app.services.team_project_planner import STATIC_RULE, ai_rule, css_rule, userbot_rule
+    from app.services.team_project_planner import ai_rule, css_rule, static_rule, userbot_rule
     if static:
-        tech_rule += "\n" + STATIC_RULE
+        tech_rule += "\n" + static_rule(blueprint)
     if blueprint.get("css_framework"):
         tech_rule += "\n" + css_rule(blueprint)
     elif not bot:
@@ -499,3 +502,68 @@ def build_text_repair_prompt(prompt: str, parsed: dict | None, errors: list[str]
     return (f"{prompt}\n\nDIQQAT: avvalgi javobingizda quyidagi XATOLAR topildi:\n{problems}\n\n"
             f"Avvalgi javobingiz:\n{shown}\n\n"
             "Faqat matnni tuzating (fayl/endpoint/daraja o'zgarmaydi) va TO'LIQ JSONni qaytaring (faqat JSON).")
+
+
+# --- the text code writes itself when the AI cannot (static sites only, see generate_plan_for_team) ----------
+
+def _page_names(files: list[str]) -> list[str]:
+    out = []
+    for f in files:
+        name = f.rsplit("/", 1)[-1]
+        stem = name.rsplit(".", 1)[0].lstrip("_")
+        if f in ("README.md", "frontend/css/styles.css"):
+            continue
+        if f == "frontend/index.html":
+            stem = "index"
+        if stem not in out:
+            out.append(stem)
+    return out
+
+
+def fallback_texts(skeleton: list[dict], members: list[dict], blueprint: dict) -> dict:
+    """A parsed-like answer (for merge_texts) written from the split alone: every task names its files and what
+    to build in them, in uz and ru. Plain but valid, so the team gets a plan instead of staying `forming`."""
+    html_only = bool(blueprint.get("html_only"))
+    tasks = []
+    for t in skeleton:
+        c = t["interface_contract"]
+        files = c["files"]
+        pages = ", ".join(_page_names(files)) or "index"
+        listed = ", ".join(files)
+        lead = "frontend/index.html" in files
+        scripts = any(f.endswith(".js") for f in files)
+        if lead:
+            title, title_ru = f"Sayt asosi va sahifalar: {pages}", f"Основа сайта и страницы: {pages}"
+            uz = ("Sayt asosini yarating: frontend/index.html (bosh sahifa), umumiy header, navigatsiya va footer, "
+                  "frontend/css/styles.css dagi umumiy ranglar va shriftlar, README.md da saytni ochish tartibi.")
+            ru = ("Создайте основу сайта: frontend/index.html (главная страница), общий header, навигация и footer, "
+                  "общие цвета и шрифты в frontend/css/styles.css, порядок открытия сайта в README.md.")
+            crit = [("index.html brauzerda ochiladi, header va footer ko'rinadi",
+                     "index.html открывается в браузере, видны header и footer"),
+                    ("Navigatsiyadagi har bir havola tegishli sahifani ochadi",
+                     "Каждая ссылка в навигации открывает нужную страницу")]
+        elif scripts:
+            title, title_ru = f"Sahifalar mantig'i: {pages}", f"Логика страниц: {pages}"
+            uz = (f"Quyidagi fayllarda sahifalarning JavaScript mantig'ini yozing: {listed}. Ma'lumotlar localStorage'da "
+                  "saqlanadi, umumiy yordamchi funksiyalar umumiy skriptda; xatolarda foydalanuvchiga xabar chiqsin.")
+            ru = (f"Напишите JavaScript-логику страниц в файлах: {listed}. Данные хранятся в localStorage, общие "
+                  "вспомогательные функции — в общем скрипте; при ошибках пользователь видит сообщение.")
+            crit = [("Sahifa qayta yuklanganda saqlangan ma'lumotlar yo'qolmaydi",
+                     "После перезагрузки страницы сохранённые данные не пропадают"),
+                    ("Brauzer konsolida xato yo'q", "В консоли браузера нет ошибок")]
+        else:
+            title, title_ru = f"Sahifa tuzilmasi va stili: {pages}", f"Структура и стили страниц: {pages}"
+            uz = (f"Quyidagi fayllarda sahifa tuzilmasi va stilini yarating: {listed}. Umumiy header va footer "
+                  "bosh sahifadagidek bo'lsin, sarlavhalar, bo'limlar va rasmlar semantik teglar bilan yozilsin"
+                  + ("." if html_only else ", skriptlar ulanadigan elementlarga aniq id/class qo'yilsin."))
+            ru = (f"Создайте структуру и стили страниц в файлах: {listed}. Общие header и footer как на главной "
+                  "странице, заголовки, разделы и изображения — семантическими тегами"
+                  + ("." if html_only else ", у элементов для скриптов — понятные id/class."))
+            crit = [("Sahifa brauzerda ochiladi va telefon ekranida ham buzilmaydi",
+                     "Страница открывается в браузере и не ломается на экране телефона"),
+                    ("Header, footer va navigatsiya boshqa sahifalardagidek",
+                     "Header, footer и навигация такие же, как на других страницах")]
+        tasks.append({"index": t["assign_to_member_index"], "title": title, "title_ru": title_ru,
+                      "description": uz, "description_ru": ru,
+                      "acceptance_criteria": [a for a, _ in crit], "acceptance_criteria_ru": [b for _, b in crit]})
+    return {"project_title": "Jamoaviy sayt", "project_description": "Backendsiz statik sayt", "tasks": tasks}

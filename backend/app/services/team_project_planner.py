@@ -197,25 +197,41 @@ def _member_area_table(members_summary: list[dict]) -> str:
     )
 
 
+STATIC_HTML_RULE = ("- BACKEND YO'Q va JavaScript YO'Q: jamoada hech kim JavaScript kursini tugatmagan, shuning uchun sayt FAQAT "
+                    "HTML va CSS. Sahifalar oddiy havolalar bilan bog'lanadi; umumiy header/footer va umumiy stil "
+                    "(frontend/index.html, frontend/css/styles.css) — rahbarda, boshqa sahifalar ularni aynan ko'chiradi. "
+                    "Formalar faqat HTML5 atributlari bilan (required, type=email, pattern). Keyin JavaScript qo'shish "
+                    "uchun muhim elementlarga aniq id/class qo'yiladi. JavaScript fayllari, fetch, localStorage, DOM "
+                    "QO'SHILMAYDI va tavsifda ham so'ralmaydi.")
 STATIC_RULE = ("- BACKEND YO'Q: bu serversiz statik sayt (HTML, CSS, oddiy JavaScript). Server, o'z API'si, login, baza "
                "QO'SHILMAYDI; ma'lumotlar localStorage'da (umumiy yordamchi funksiyalar frontend/js/app.js da), tashqi "
                "ma'lumot faqat ochiq (kalitsiz) API'dan fetch bilan olinadi. Sayt index.html ni brauzerda ochganda ishlaydi.")
 
 
+def static_rule(blueprint: dict) -> str:
+    return STATIC_HTML_RULE if blueprint.get("html_only") else STATIC_RULE
+
+
 def _static_blueprint_block(blueprint: dict, members_summary: list[dict]) -> str:
     files = blueprint["files"]
     lead = skeleton_owner_index(members_summary, blueprint)
+    if blueprint.get("html_only"):
+        area_rule = ("- `interface_contract.skill_area` — html_css.\n"
+                     "- Har bir a'zo kamida bitta sahifa (yoki sahifa stili) oladi (ish adolatli bo'linsin).")
+    else:
+        area_rule = ("- `interface_contract.skill_area` — javascript (faqat markup/CSS bo'lsa html_css).\n"
+                     "- JavaScript kursini tugatgan a'zolar sahifalarning JavaScript qismini oladi; faqat HTML/CSS "
+                     "bilgan a'zo sahifa markup'i va stilini oladi (ish adolatli bo'linsin).")
     return f"""
 JAMOA SHARTNOMASI (TAYYOR — o'zgartirma, faqat vazifalarga bo'l):
 localStorage ma'lumotlari: {json.dumps(blueprint.get("entities") or {}, ensure_ascii=False)}
 FAYLLAR: skelet (rahbar, a'zo {lead}): {files['skeleton']} · frontend: {files['frontend']}
 
 SHARTNOMA QOIDALARI:
-{STATIC_RULE}
+{static_rule(blueprint)}
 - `interface_contract.produces` va `consumes` bo'sh ro'yxat bo'lsin (endpoint yo'q).
 - `interface_contract.files` — faqat yuqoridagi fayllardan; HAR BIR fayl aynan BITTA vazifada bo'lsin. Skelet fayllari faqat skelet egasining vazifasida bo'lsin.
-- `interface_contract.skill_area` — javascript (faqat markup/CSS bo'lsa html_css).
-- Har bir a'zo kamida bitta sahifaning JavaScript qismini oladi (ish adolatli bo'linsin).{chr(10) + css_rule(blueprint) if blueprint.get("css_framework") else ""}
+{area_rule}{chr(10) + css_rule(blueprint) if blueprint.get("css_framework") else ""}
 {_member_area_table(members_summary)}"""
 
 
@@ -272,7 +288,8 @@ def _build_plan_prompt(theme_label: str, stack: dict, members_summary: list[dict
         example_contract = ('{"files": ["frontend/login.html"], "produces": [], "consumes": ["auth.login"], '
                             '"skill_area": "javascript"}')
     else:
-        example_contract = '{"files": ["src/pages/Login.jsx"], "produces": ["auth_token in localStorage"], "consumes": []}'
+        example_contract = ('{"files": ["src/pages/Login.jsx"], "produces": ["auth_token in localStorage"], "consumes": [], '
+                            '"skill_area": "javascript"}')
     prompt = f"""Sen tajribali dasturlash o'qituvchisisiz. {len(members_summary)} nafar o'quvchidan
 iborat jamoa uchun "{theme_label}" mavzusida, {stack['frontend']} (frontend) va
 {stack['backend']} (backend) texnologiyalarida quriladigan kichik, real loyiha
@@ -421,6 +438,12 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
     brief = (tp.description or "").strip() if custom else None
     if custom:
         blueprint = await _custom_blueprint(team, tp.title or "Jamoaviy loyiha", brief or "", len(members))
+        if blueprint is None and team.tech_stack == "static":
+            # Free-form planning ignores the page layout, the skill areas and who may write JavaScript (team 24):
+            # a frontend-only team always plans on a static contract, written by code when the AI could not.
+            from app.services.team_project_custom import fallback_static_blueprint
+            logger.warning("[team-planner] team=%d static contract from code (the AI contract failed)", team_id)
+            blueprint = fallback_static_blueprint(len(members))
     else:
         try:
             blueprint = get_blueprint(team.theme, team.tech_stack)
@@ -453,6 +476,9 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
             blueprint = add_ai_feature(blueprint, members_summary, history)
             blueprint = add_css_framework(blueprint, members_summary, history)
             blueprint = add_userbot_feature(blueprint, members_summary, history)
+        # A static site fits the team: HTML/CSS only when nobody finished a JavaScript course (teams 27/28).
+        from app.services.team_project_custom import static_variant
+        blueprint = static_variant(blueprint, members_summary)
 
     theme = THEMES_BY_KEY.get(team.theme) or {"label": (tp.title if custom and tp.title else team.theme)}
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack, {"frontend": team.tech_stack, "backend": ""})
@@ -478,6 +504,7 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
                          plan_brief)
 
     team.generation_attempts += 1
+    fallback_error = None
     try:
         # Bilingual tasks (title/description/criteria in uz AND ru, Cyrillic
         # tokenizes expensively) need ~1k tokens each — 2000 total truncated
@@ -501,25 +528,41 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
         else:
             build_repair = _build_repair_prompt
             to_plan = lambda parsed_: _normalize_plan(parsed_, len(members_summary))  # noqa: E731
-        _, parsed, provider, attempts = await call_chain(prompt, max_tokens=plan_tokens, validator=parse_ai_json)
-        plan = to_plan(parsed)
-        plan_errors = validate_plan(plan, members_summary, require_level_match=True, blueprint=blueprint)
-        # Up to two automatic repair rounds: show the model exactly what failed.
-        # A single invalid response used to burn one of the teacher's 3 attempts, and the
-        # first repair often fixes some errors and leaves others.
-        for _ in range(MAX_REPAIR_ROUNDS):
-            if not plan_errors:
-                break
-            repair_prompt = build_repair(prompt, parsed, plan_errors)
-            _, parsed, provider, attempts = await call_chain(
-                repair_prompt, max_tokens=plan_tokens, validator=parse_ai_json)
+        try:
+            _, parsed, provider, attempts = await call_chain(prompt, max_tokens=plan_tokens, validator=parse_ai_json)
             plan = to_plan(parsed)
             plan_errors = validate_plan(plan, members_summary, require_level_match=True, blueprint=blueprint)
-        if plan_errors:
-            raise ValueError("; ".join(plan_errors))
-        plan, provider, requirements_added = await _ensure_requirements(
-            plan, parsed, provider, requirements, prompt=prompt, build_repair=build_repair, to_plan=to_plan,
-            members_summary=members_summary, blueprint=blueprint, plan_tokens=plan_tokens, team_id=team_id)
+            # Up to two automatic repair rounds: show the model exactly what failed.
+            # A single invalid response used to burn one of the teacher's 3 attempts, and the
+            # first repair often fixes some errors and leaves others.
+            for _ in range(MAX_REPAIR_ROUNDS):
+                if not plan_errors:
+                    break
+                repair_prompt = build_repair(prompt, parsed, plan_errors)
+                _, parsed, provider, attempts = await call_chain(
+                    repair_prompt, max_tokens=plan_tokens, validator=parse_ai_json)
+                plan = to_plan(parsed)
+                plan_errors = validate_plan(plan, members_summary, require_level_match=True, blueprint=blueprint)
+            if plan_errors:
+                raise ValueError("; ".join(plan_errors))
+        except Exception as ai_error:
+            # A static site's split is already valid; only the AI-written text is missing. Rather than leave the
+            # team `forming` with no tasks, code writes plain texts and the teacher sees why (plan_generated_fallback).
+            if skeleton is None or (blueprint or {}).get("kind") != "static":
+                raise
+            plan = A.merge_texts(skeleton, A.fallback_texts(skeleton, members_summary, blueprint))
+            plan_errors = validate_plan(plan, members_summary, require_level_match=True, blueprint=blueprint)
+            if plan_errors:
+                raise ValueError("; ".join(plan_errors)) from ai_error
+            fallback_error, provider = str(ai_error)[:2000] or type(ai_error).__name__, "fallback"
+            logger.warning("[team-planner] team=%d AI text failed, deterministic static plan: %s", team_id, ai_error)
+        if fallback_error is None:
+            plan, provider, requirements_added = await _ensure_requirements(
+                plan, parsed, provider, requirements, prompt=prompt, build_repair=build_repair, to_plan=to_plan,
+                members_summary=members_summary, blueprint=blueprint, plan_tokens=plan_tokens, team_id=team_id)
+        else:
+            missing = R.uncovered(requirements, plan["tasks"]) if requirements else []
+            requirements_added = R.append_missing(plan["tasks"], missing) if missing else {}
     except Exception as e:
         logger.warning("[team-planner] team=%d generation failed: %s", team_id, e)
         db.add(TeamProjectEvent(
@@ -602,11 +645,17 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
                                          "students": [members[_member_of(plan["tasks"], i, len(members))].student_id
                                                       for i in requirements_added.values()]}, ensure_ascii=False),
             ))
-        db.add(TeamProjectEvent(
-            team_project_id=team.team_project_id, team_id=team.id,
-            event_type="plan_generated",
-            payload_json=json.dumps({"provider": provider, "task_count": len(plan["tasks"])}),
-        ))
+        if fallback_error is not None:
+            db.add(TeamProjectEvent(
+                team_project_id=team.team_project_id, team_id=team.id, event_type="plan_generated_fallback",
+                payload_json=json.dumps({"error": fallback_error, "task_count": len(plan["tasks"])}, ensure_ascii=False),
+            ))
+        else:
+            db.add(TeamProjectEvent(
+                team_project_id=team.team_project_id, team_id=team.id,
+                event_type="plan_generated",
+                payload_json=json.dumps({"provider": provider, "task_count": len(plan["tasks"])}),
+            ))
         await db.commit()
     except Exception as e:
         # Mirrors the AI-failure branch above: a plan that passed validation
@@ -698,8 +747,54 @@ def _member_level_for(member: dict, task: dict) -> str:
     """The assignee's level IN THE AREA THIS TASK NEEDS (e.g. 'flask'), falling back to the
     points-based `level` for plans/teams without per-area levels. A points-"Advanced" student
     who only finished HTML/CSS is a Beginner for a JavaScript task."""
-    area_level = (member.get("area_levels") or {}).get(_task_skill_area(task) or "")
-    return area_level or member["level"]
+    levels = member.get("area_levels") or {}
+    area_level = levels.get(_task_skill_area(task) or "")
+    if area_level:
+        return area_level
+    inferred = _areas_from_files(task)
+    if levels and inferred:
+        # No declared area (free-form plans): the areas its files need, at the member's best of them — the same
+        # per-area level the prompt asks for, never the points level (an HTML/CSS-only student with many points
+        # is still a Beginner for JavaScript code).
+        return max((levels.get(a, "Beginner") for a in inferred), key=lambda lv: LEVEL_RANK.get(lv, 0))
+    return member["level"]
+
+
+_MARKUP_FILE_EXT = (".html", ".css", ".scss", ".sass")
+
+
+def _areas_from_files(task: dict) -> set:
+    """The skill areas a task's files need: code files by extension, otherwise markup/styles -> html_css."""
+    contract = task.get("interface_contract")
+    files = [f.lower() for f in ((contract or {}).get("files") or []) if isinstance(f, str)] \
+        if isinstance(contract, dict) else []
+    code = [_CODE_FILE_EXT[ext] for f in files for ext in _CODE_FILE_EXT if f.endswith(ext)]
+    if code:
+        return set().union(*code)
+    return {"html_css"} if any(f.endswith(_MARKUP_FILE_EXT) for f in files) else set()
+
+
+# JavaScript work in a task's text or files: what a member who never finished a JavaScript course cannot do
+# (team 24/25: the HTML/CSS-only member got fetch, localStorage, "API'dan olinib", Jest + supertest). Words that
+# only PREPARE markup for scripts ("id/class for JavaScript") are fine.
+_JS_WORK = re.compile(
+    r"\b(?:fetch|localStorage|sessionStorage|addEventListener|querySelector(?:All)?|getElementById|innerHTML|"
+    r"DOM|Jest|supertest|axios|JSON\.(?:parse|stringify)|async|await|setTimeout|setInterval)\b"
+    r"|\bAPI(?:'|’|ʼ)?(?:dan|ga)\b|\bAPI\s*(?:so'rov|chaqir)|\bиз\s+API\b",
+    re.I)
+_JS_AREAS = ("javascript", "node", "react", "typescript")
+
+
+def _javascript_work(task: dict) -> bool:
+    contract = task.get("interface_contract") if isinstance(task.get("interface_contract"), dict) else {}
+    files = [f for f in (contract.get("files") or []) if isinstance(f, str)]
+    if any(f.lower().endswith((".js", ".jsx", ".ts", ".tsx")) for f in files):
+        return True
+    return bool(_JS_WORK.search(_task_text(task)))
+
+
+def _knows_javascript(member: dict) -> bool:
+    return any(_has_area(member, a) for a in _JS_AREAS)
 
 
 _BACKEND_AREAS = {"flask": ["flask", "python"], "express": ["node"], "django": ["django"], "fastapi": ["fastapi"],
@@ -1363,6 +1458,24 @@ def validate_plan(plan: dict, members_summary: list[dict], *, require_level_matc
                     f"Task {idx}: uses {name}, but {member.get('full_name')} has not studied it"
                     + (" — give it to a member who has." if kind == "stack"
                        else " — remove it from this task or use plain JavaScript/CSS instead.")
+                )
+
+    # JavaScript work (scripts, fetch, localStorage, DOM, JS tests) only for members who finished a JavaScript
+    # course, while a teammate has (nobody has -> the static site is HTML/CSS only, see static_variant).
+    # Only AI plans carry per-area levels; manual plans are the teacher's call.
+    if all(m.get("area_levels") for m in members_summary) and any(_knows_javascript(m) for m in members_summary):
+        for idx, task in enumerate(tasks):
+            if not isinstance(task, dict):
+                continue
+            member_idx = task.get("assign_to_member_index")
+            if not (isinstance(member_idx, int) and 0 <= member_idx < member_count):
+                continue
+            member = members_summary[member_idx]
+            if not _knows_javascript(member) and _javascript_work(task):
+                errors.append(
+                    f"Task {idx}: JavaScript work (scripts, fetch, localStorage, DOM, JS tests) is given to "
+                    f"{member.get('full_name')}, who has not finished a JavaScript course — give that work to a member "
+                    "who has; this member only writes HTML/CSS (markup with id/class hooks for the scripts)."
                 )
 
     # depends_on must reference real, other tasks' indices and be acyclic.
