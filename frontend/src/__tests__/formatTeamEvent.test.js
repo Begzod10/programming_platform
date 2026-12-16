@@ -22,6 +22,12 @@ describe('formatTeamEvent', () => {
       .toEqual({ label: "AI reja yarata olmadi", detail: 'timeout' });
   });
 
+  test('plan_generated_fallback says code wrote the plan and why', () => {
+    const e = formatTeamEvent({ event_type: 'plan_generated_fallback', payload: { task_count: 5, error: 'timeout' } });
+    expect(e.label).toMatch(/avtomatik/);
+    expect(e.detail).toBe('5 ta vazifa — timeout');
+  });
+
   test('task_reassigned includes the task id', () => {
     expect(formatTeamEvent({ event_type: 'task_reassigned', payload: { task_id: 7, to_student_id: 12 } }))
       .toEqual({ label: 'Vazifa qayta tayinlandi', detail: 'Vazifa #7' });

@@ -181,11 +181,70 @@ def _static_blueprint(generated: dict, errors: list[str]) -> dict:
     return {
         "theme": CUSTOM_THEME, "backend_family": STATIC_FAMILY, "kind": "static",
         "base_url": None, "cors": False, "auth": None,
-        "entities": entities, "storage": "localStorage", "endpoints": [],
+        "entities": entities, "storage": "localStorage", "endpoints": [], "pages": list(pages),
         "files": {"skeleton": list(STATIC_SKELETON), "backend": [], "frontend": _static_pages(pages)},
         "run": dict(STATIC_RUN),
         "requires": B.lesson_needs(CUSTOM_THEME, STATIC_FAMILY),
     }
+
+
+# Pages of the contract-less fallback (the contract AI is down or kept writing an invalid contract).
+_FALLBACK_PAGES = ["bosh_sahifa", "haqida", "xizmatlar", "galereya", "yangiliklar", "aloqa"]
+# Members who can write the page scripts of a static site (the areas whose courses cover `.js`).
+_JS_AREAS = ("javascript", "node", "react")
+_FRAMEWORK_STYLED = ("css_tailwind", "css_bootstrap")    # pages styled with classes need no own style file
+
+
+def fallback_static_blueprint(member_count: int) -> dict:
+    """A static contract written by code, so a frontend-only team never falls back to free-form planning (which
+    ignores the blueprint layout, the skill areas and who may write JavaScript)."""
+    pages = _FALLBACK_PAGES[:min(len(_FALLBACK_PAGES), max(2, member_count))]
+    return _static_blueprint({"entities": {"sahifa": {"key": "str", "title": "str", "text": "str"}}, "pages": pages}, [])
+
+
+def _page_stems(blueprint: dict) -> list[str]:
+    if blueprint.get("pages"):
+        return list(blueprint["pages"])
+    # a contract stored before `pages` was kept: the page scripts name the pages
+    return [f[len("frontend/js/"):-3] for f in blueprint["files"]["frontend"]
+            if f.startswith("frontend/js/") and f.endswith(".js") and f != STATIC_SHARED_SCRIPT]
+
+
+def _knows_javascript(member: dict) -> bool:
+    levels = member.get("area_levels") or {}
+    return any(levels.get(a, "Beginner") != "Beginner" for a in _JS_AREAS)
+
+
+def _html_pages(stems: list[str], css_tag: Optional[str], member_count: int) -> list[str]:
+    """An HTML/CSS-only site: one .html per page (the first page is index.html, a skeleton file) and, unless the
+    pages are styled with Tailwind/Bootstrap classes, one style file per page next to the shared styles.css
+    (SASS: a partial). Style files are added anyway when the pages alone are too few for every member."""
+    files = [f"frontend/{stem}.html" for stem in stems[1:]]
+    if css_tag not in _FRAMEWORK_STYLED or len(files) + 1 < member_count:
+        files += [f"frontend/scss/_{stem}.scss" if css_tag == "css_sass" else f"frontend/css/{stem}.css"
+                  for stem in stems]
+    return files
+
+
+def static_variant(blueprint: dict, members: list[dict]) -> dict:
+    """The static contract fitted to the team: with nobody who finished a JavaScript course the site is HTML/CSS
+    only (no page scripts, no shared app.js — nobody could write them); otherwise every page has its script.
+    Rebuilt from the page list every time (a stored contract is reused on regenerate, the team may have changed).
+    Returns a new dict; anything but a static blueprint is returned unchanged."""
+    if blueprint.get("kind") != "static":
+        return blueprint
+    stems = _page_stems(blueprint)
+    bp = copy.deepcopy(blueprint)
+    bp["pages"] = stems
+    html_only = bool(members) and not any(_knows_javascript(m) for m in members)
+    if html_only:
+        css_tag = (bp.get("css_framework") or {}).get("tag")
+        bp["files"]["frontend"] = _html_pages(stems, css_tag, len(members))
+        bp["html_only"] = True
+    else:
+        bp["files"]["frontend"] = _static_pages(stems)
+        bp.pop("html_only", None)
+    return bp
 
 
 def build_custom_blueprint(generated, family: str, frontend: Optional[str]) -> dict:

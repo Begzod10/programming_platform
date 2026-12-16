@@ -12,6 +12,7 @@ const EVENT_LABELS = {
     team_formed: 'Jamoa tuzildi',
     plan_generated: 'AI reja yaratdi',
     plan_generation_failed: "AI reja yarata olmadi",
+    plan_generated_fallback: "AI matn yoza olmadi — reja avtomatik tuzildi",
     plan_requirements_added: "Talablar vazifalarga avtomatik qo'shildi",
     plan_created_manually: "O'qituvchi qo'lda reja tuzdi",
     task_reassigned: 'Vazifa qayta tayinlandi',
@@ -41,6 +42,10 @@ export function formatTeamEvent(event) {
             break;
         case 'plan_generation_failed':
             detail = p.error || '';
+            break;
+        case 'plan_generated_fallback':
+            // A static site: the split was valid but the AI text failed, so code wrote plain task texts.
+            detail = `${p.task_count ?? '?'} ta vazifa${p.error ? ` — ${p.error}` : ''}`;
             break;
         case 'plan_requirements_added':
             // The AI left these teacher requirements out; code appended them to the lightest member's task.

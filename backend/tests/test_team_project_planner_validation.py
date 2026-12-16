@@ -438,9 +438,19 @@ def _area_task(member_idx, level, area):
 
 
 def test_required_level_follows_the_owners_level_in_the_tasks_skill_area():
+    # S0 never finished JavaScript, so their piece is markup (JavaScript work goes to S1 — see the JS rule).
+    markup = _area_task(0, "Advanced", "html_css")
+    markup["interface_contract"]["files"] = ["src/page.html"]
+    plan = {"project_title": "p", "project_description": "d",
+            "tasks": [markup, _area_task(1, "Advanced", "javascript")]}
+    assert validate_plan(plan, _skilled_members(), require_level_match=True) == []
+
+
+def test_a_member_without_javascript_gets_no_javascript_piece_even_at_beginner():
     plan = {"project_title": "p", "project_description": "d",
             "tasks": [_area_task(0, "Beginner", "javascript"), _area_task(1, "Advanced", "javascript")]}
-    assert validate_plan(plan, _skilled_members(), require_level_match=True) == []
+    errors = validate_plan(plan, _skilled_members(), require_level_match=True)
+    assert any("Task 0" in e and "JavaScript" in e for e in errors)
 
 
 def test_a_points_advanced_student_cannot_get_an_advanced_task_in_an_area_they_lack():
