@@ -6,7 +6,10 @@ code, without an AI call, so every listed page reaches the contract and exactly 
 
 - the items of a list under a heading that names pages ("Sahifalar:", "Страницы:", "Pages:"),
 - any other list item that names a page ("Mashina sahifasi — ..."),
-- an inline list after such a heading ("Sahifalar: bosh sahifa, katalog, aloqa").
+- an inline list after such a heading ("Sahifalar: bosh sahifa, katalog, aloqa"),
+- plain lines "Name: explanation" with a short name (1-5 words), the way teachers type it in the form (prod
+  project 18) — only when at least two such lines are there (a page list), and not for names like
+  "Texnologiyalar" or "Muddat" that label something else.
 
 Items about every page (shared header/footer, mobile layout) are not pages. The home page ("bosh sahifa",
 "главная") always comes first: it is index.html, owned by the lead. Nothing found -> [] (the AI contract's pages
@@ -24,6 +27,14 @@ _PAGE_WORD_RE = re.compile(r"(?<![\w'’ʻʼ])(?:sahifa|sahifasi|sahifalari|ст
 _NOT_A_PAGE_RE = re.compile(r"header|footer|navbar|navigats|навигац|mobil|мобил|responsive|adaptiv|адаптив|"
                             r"barcha|hamma|har\s+bir|всех|каждой|все\s|umumiy|общ", re.I)
 _HOME_RE = re.compile(r"^(?:bosh|asosiy)\s+sahifa|главная|^home\b|^asosiy$", re.I)
+# "Mashinalar katalogi: kartochkalar ..." — a short name, then ":" and the explanation.
+_NAME_LINE_RE = re.compile(r"^\s*([^\W\d_][\w'’ʻʼ‘`-]*(?:\s+[\w'’ʻʼ‘`-]+){0,4})\s*:\s+\S")
+# Names of a "Name: ..." line that are not pages (the project's technologies, deadline, design ...).
+_NOT_A_PAGE_NAME_RE = re.compile(r"^(?:texnolog|технолог|stack|стек|muddat|срок|deadline|dizayn|дизайн|design|"
+                                 r"rang|цвет|shrift|шрифт|maqsad|цель|talab|требован|eslatma|примеч|izoh|"
+                                 r"loyiha|проект|jamoa|команд|til|язык|kurs|курс|vazifa|задач|baholash|оценк)",
+                                 re.I)
+_MIN_NAME_LINES = 2
 _SPLIT_RE = re.compile(r"\s+[—–-]\s+|:\s|\(|\s+—|,")
 _APOSTROPHES_RE = re.compile(r"[’‘ʻʼ`´']")
 _DROP_WORDS = {"va", "hamda", "bilan", "uchun", "и", "с", "для", "and", "the", "of",
@@ -68,6 +79,7 @@ def _name_of(item: str) -> str:
 def extract_pages(description: Optional[str]) -> list[str]:
     """Page stems in the teacher's order, the home page first; [] when the description lists no pages."""
     names: list[str] = []
+    name_lines: list[str] = []      # plain "Name: explanation" lines, kept only when they form a list
     under_heading = False
     for line in (description or "").splitlines():
         if not line.strip():
@@ -83,6 +95,11 @@ def extract_pages(description: Optional[str]) -> list[str]:
         m = _BULLET_RE.match(line)
         if not m:
             under_heading = False
+            named = _NAME_LINE_RE.match(line)
+            if named:
+                name = named.group(1).strip()
+                if not _NOT_A_PAGE_RE.search(name) and not _NOT_A_PAGE_NAME_RE.search(name):
+                    name_lines.append(name)
             continue
         item = m.group(1).strip()
         name = _name_of(item)
@@ -90,6 +107,8 @@ def extract_pages(description: Optional[str]) -> list[str]:
             continue
         if under_heading or _PAGE_WORD_RE.search(name) or _HOME_RE.search(name):
             names.append(name)
+    if len(name_lines) >= _MIN_NAME_LINES:
+        names += name_lines
     stems: list[str] = []
     for name in names:
         stem = page_stem(name)

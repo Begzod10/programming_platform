@@ -26,6 +26,15 @@ Sahifalar:
 Barcha sahifalarda umumiy header va footer bo'lsin.
 Sayt telefonda ham to'g'ri ko'rinsin (mobil moslashuv)."""
 
+# The exact description of prod project 18: no bullets, no "Sahifalar:" heading, one "Name: explanation" per page.
+AVTOSALON_PROD = """Avtosalon uchun ko'p sahifali sayt (faqat HTML va CSS).
+Bosh sahifa: avtosalon haqida qisqacha, eng mashhur mashinalar va aksiyalar.
+Mashinalar katalogi: mashinalar kartochkalar ko'rinishida (rasm, nomi, yili, narxi).
+Mashina sahifasi: bitta mashinaning rasmlari, texnik xususiyatlari jadvali va narxi.
+Kredit va to'lov shartlari: muddatlar va boshlang'ich to'lov jadvali.
+Aloqa: manzil, ish vaqti, telefon va test-drayvga yozilish formasi (faqat ko'rinishi).
+Hamma sahifalarda bir xil sarlavha va pastki qism (footer), sayt telefonda ham qulay ko'rinsin."""
+
 PAGES = ["bosh_sahifa", "mashinalar_katalogi", "mashina", "kredit_tolov_shartlari", "aloqa"]
 
 
@@ -68,6 +77,18 @@ def _prod_plan():
 
 def test_the_avtosalon_description_lists_five_pages_and_no_shared_parts():
     assert extract_pages(AVTOSALON) == PAGES
+
+
+def test_the_exact_prod_description_of_team30_lists_its_five_pages():
+    assert extract_pages(AVTOSALON_PROD) == PAGES
+
+
+def test_plain_prose_without_a_page_list_has_no_pages():
+    prose = ("Avtosalon uchun sayt kerak. Saytda mashinalar, narxlar va aloqa ma'lumotlari bo'lsin.\n"
+             "Dizayn: zamonaviy va sodda.\n"
+             "Sayt telefonda ham qulay ko'rinsin.")
+    assert extract_pages(prose) == []
+    assert extract_pages("Texnologiyalar: HTML va CSS.\nMuddat: 2 hafta.") == []
 
 
 def test_bullet_items_naming_a_page_count_and_shared_items_do_not():
@@ -184,7 +205,7 @@ async def _plan_team30(async_client, db_session, prefix, contract):
     team, ids = await _make_team(async_client, db_session, prefix, 3, frontend="vanilla", css="none")
     from app.models.team_project import TeamProject
     tp = await db_session.get(TeamProject, team.team_project_id)
-    tp.description = AVTOSALON
+    tp.description = AVTOSALON_PROD
     await db_session.commit()
     calls = []
 
