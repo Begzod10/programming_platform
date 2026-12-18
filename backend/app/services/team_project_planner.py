@@ -444,6 +444,10 @@ async def generate_plan_for_team(db: AsyncSession, team_id: int, *, refresh_skil
             from app.services.team_project_custom import fallback_static_blueprint
             logger.warning("[team-planner] team=%d static contract from code (the AI contract failed)", team_id)
             blueprint = fallback_static_blueprint(len(members))
+        if blueprint is not None and blueprint.get("kind") == "static":
+            # The pages the teacher listed, not the ones the contract AI (or the code fallback) picked (team 30).
+            from app.services.team_project_pages import extract_pages, with_requested_pages
+            blueprint = with_requested_pages(blueprint, extract_pages(brief))
     else:
         try:
             blueprint = get_blueprint(team.theme, team.tech_stack)
@@ -743,21 +747,33 @@ def _task_skill_area(task: dict) -> Optional[str]:
     return area if isinstance(area, str) else None
 
 
-def _member_level_for(member: dict, task: dict) -> str:
+def _member_level_for(member: dict, task: dict, *, static: bool = False) -> str:
     """The assignee's level IN THE AREA THIS TASK NEEDS (e.g. 'flask'), falling back to the
     points-based `level` for plans/teams without per-area levels. A points-"Advanced" student
     who only finished HTML/CSS is a Beginner for a JavaScript task."""
     levels = member.get("area_levels") or {}
     area_level = levels.get(_task_skill_area(task) or "")
     if area_level:
-        return area_level
+        return capped_area_level(member, area_level) if static else area_level
     inferred = _areas_from_files(task)
     if levels and inferred:
         # No declared area (free-form plans): the areas its files need, at the member's best of them — the same
         # per-area level the prompt asks for, never the points level (an HTML/CSS-only student with many points
         # is still a Beginner for JavaScript code).
-        return max((levels.get(a, "Beginner") for a in inferred), key=lambda lv: LEVEL_RANK.get(lv, 0))
+        best = max((levels.get(a, "Beginner") for a in inferred), key=lambda lv: LEVEL_RANK.get(lv, 0))
+        return capped_area_level(member, best) if static else best
     return member["level"]
+
+
+def capped_area_level(member: dict, area_level: str) -> str:
+    """Static ("backend yo'q") projects only: a member's level in the task's area, but Advanced only for a member
+    who is Advanced overall too (team 30: an Intermediate student — the level the teacher sees on the team — with
+    a finished HTML/CSS course got an Advanced page). A lower points level never lowers an area level below
+    Advanced. Other projects keep the course level as is (an Advanced task there earns Full Stack credit)."""
+    points = member.get("level")
+    if area_level == "Advanced" and points in LEVEL_RANK and points != "Advanced":
+        return "Intermediate"
+    return area_level
 
 
 _MARKUP_FILE_EXT = (".html", ".css", ".scss", ".sass")
@@ -946,6 +962,54 @@ def _validate_blueprint_rules(tasks: list, members_summary: list[dict], blueprin
             errors.append(
                 f"Skeleton file {allowed[key]!r} must be in the task of member {owner} (the skeleton owner / integrator), not elsewhere."
             )
+    if blueprint.get("kind") == "static":
+        errors += _static_page_rules(tasks, len(members_summary), blueprint, owners_of_file)
+    return errors
+
+
+_STYLE_EXT = (".css", ".scss", ".sass")
+
+
+def _static_page_rules(tasks: list, member_count: int, blueprint: dict, owners_of_file: dict) -> list[str]:
+    """A static site (team 30): every page the teacher listed is in a task and no other page is; a page's own style
+    file sits in the same task as the page; a task is 6-20 hours."""
+    from app.services.team_project_assignment import (
+        STATIC_MAX_HOURS, STATIC_MIN_HOURS, page_bundles, static_page_stem,
+    )
+    errors: list[str] = []
+    requested = list(blueprint.get("requested_pages") or [])
+    pages = list(blueprint.get("pages") or [])
+
+    def page_html(stem: str) -> str:
+        return "frontend/index.html" if pages and stem == pages[0] else f"frontend/{stem}.html"
+
+    for stem in requested[1:]:
+        if _norm_file(page_html(stem)) not in owners_of_file:
+            errors.append(f"Page '{stem}' ({page_html(stem)}) the teacher asked for is in no task — "
+                          "every listed page must be built by exactly one member.")
+    bundled = page_bundles(blueprint, member_count) is not None
+    for idx, task in enumerate(tasks):
+        if not isinstance(task, dict):
+            continue
+        files = [f for f in ((task.get("interface_contract") or {}).get("files") or []) if isinstance(f, str)]
+        for f in files:
+            key = _norm_file(f)
+            if (requested and key.startswith("frontend/") and key.endswith(".html") and key != "frontend/index.html"
+                    and static_page_stem(key) not in requested):
+                errors.append(f"Task {idx}: {f} is a page the teacher did not ask for — build only the listed pages "
+                              f"({', '.join(requested)}).")
+            if bundled and key.endswith(_STYLE_EXT) and key != "frontend/css/styles.css":
+                stem = static_page_stem(key)
+                html = page_html(stem)
+                holders = set(owners_of_file.get(_norm_file(html), []))
+                if idx not in holders:
+                    where = f"in task {sorted(holders)}" if holders else "in no task"
+                    errors.append(f"Task {idx}: {f} is the style file of page '{stem}' ({html}), which is {where} — "
+                                  "a page and its own style file go to the same member.")
+        hours = task.get("estimated_hours")
+        if isinstance(hours, (int, float)) and not STATIC_MIN_HOURS <= hours <= STATIC_MAX_HOURS:
+            errors.append(f"Task {idx}: estimated_hours {hours} is outside {STATIC_MIN_HOURS}-{STATIC_MAX_HOURS} hours — "
+                          "split the pages so every member has a full task.")
     return errors
 
 
@@ -1315,7 +1379,8 @@ def validate_plan(plan: dict, members_summary: list[dict], *, require_level_matc
         else:
             member_idx = task.get("assign_to_member_index")
             if isinstance(member_idx, int) and 0 <= member_idx < member_count:
-                assigned_level = _member_level_for(members_summary[member_idx], task)
+                assigned_level = _member_level_for(members_summary[member_idx], task,
+                                                   static=(blueprint or {}).get("kind") == "static")
                 if LEVEL_RANK[required_level] > LEVEL_RANK.get(assigned_level, 0):
                     errors.append(
                         f"Task {idx}: required_level {required_level} exceeds "
