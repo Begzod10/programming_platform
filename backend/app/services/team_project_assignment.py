@@ -15,7 +15,7 @@ import re
 
 from app.services.team_project_constants import SKILL_AREAS
 from app.services.team_project_planner import (
-    _BACKEND_AREAS, _CODE_FILE_EXT, _beginner_markup_task, _has_area, _norm_file, can_write_react,
+    _BACKEND_AREAS, _CODE_FILE_EXT, _beginner_markup_task, _has_area, _norm_file, can_write_react, capped_area_level,
     is_react_blueprint, is_react_code_file, skeleton_owner_index,
 )
 
@@ -72,10 +72,13 @@ def _area_for(member: dict, files: list[str], members: list[dict], preferred: li
     return candidates[0]
 
 
-def _level_in(member: dict, area: str) -> str:
+def _level_in(member: dict, area: str, static: bool = False) -> str:
     if _beginner_markup_task(member, area):
         return "Beginner"
-    return (member.get("area_levels") or {}).get(area) or member["level"]
+    area_level = (member.get("area_levels") or {}).get(area)
+    if not area_level:
+        return member["level"]
+    return capped_area_level(member, area_level) if static else area_level
 
 
 def _split_frontend(frontend: list[str]) -> tuple[list[str], list[str]]:
@@ -95,6 +98,36 @@ def _page_stem(path: str) -> str:
 
 def _frontend_scripts(files: list[str], skip: set) -> list[str]:
     return [f for f in files if f.startswith("frontend/") and f.endswith(_FRONTEND_CODE_EXT) and f not in skip]
+
+
+# --- static sites: one page = its .html and its own style file, in one task (team 30) ----------------------
+
+STATIC_MIN_HOURS, STATIC_MAX_HOURS = 6, 20
+# Hours per file of a static site: a page's markup, its style file, a page script, the shared parts.
+_STATIC_FILE_HOURS = {".html": 4, ".css": 2, ".scss": 2, ".sass": 2, ".js": 4, ".md": 1}
+
+
+def static_page_stem(path: str) -> str:
+    """'frontend/aloqa.html', 'frontend/css/aloqa.css', 'frontend/scss/_aloqa.scss' -> 'aloqa'."""
+    return path.rsplit("/", 1)[-1].rsplit(".", 1)[0].lstrip("_")
+
+
+def page_bundles(blueprint: dict, member_count: int) -> dict[str, list[str]] | None:
+    """{page stem: [its .html, its style file]} of an HTML/CSS-only static site, the home page first (its .html is
+    the skeleton's index.html, so only its style file is listed). None when the site has page scripts or too few
+    pages for every member to own one (then style files are split on their own, see static_variant)."""
+    if blueprint.get("kind") != "static" or not blueprint.get("html_only"):
+        return None
+    stems = list(blueprint.get("pages") or [])
+    if len(stems) < 2 or len(stems) - 1 < member_count - 1:
+        return None
+    frontend = blueprint["files"]["frontend"]
+    return {stem: [f for f in frontend if static_page_stem(f) == stem] for stem in stems}
+
+
+def static_hours(files: list[str]) -> int:
+    hours = sum(_STATIC_FILE_HOURS.get(_ext(f), 2) for f in files)
+    return max(STATIC_MIN_HOURS, min(STATIC_MAX_HOURS, hours))
 
 
 def _endpoint_groups(blueprint: dict) -> dict[str, list[str]]:
@@ -260,24 +293,39 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
 
     markup, scripts = _split_frontend([f for f in files["frontend"] if f not in fskel])
     backend_units = [("backend", f) for f in files["backend"] if f not in (ai.get("file"), ub.get("file"))]
-    unit_order = backend_units + [("js", f) for f in scripts] + [("markup", f) for f in markup]
+    bundles = page_bundles(blueprint, n)
+    if bundles:
+        # An HTML/CSS-only site: each page and its own style file are one piece; the home page's style file stays
+        # with index.html (the lead), next to the shared styles and the header/footer.
+        home = bundles.pop(blueprint["pages"][0])
+        if _area_for(members[owner], held[owner] + home, members, preferred) is None:
+            raise AssignmentImpossible(f"skeleton owner {owner} cannot own {home}")
+        held[owner] += home
+        weight[owner] += len(home)
+        markup_units = [("markup", *page) for page in bundles.values() if page]
+        in_pages = set(home).union(*bundles.values())
+        scripts = [f for f in scripts if f not in in_pages]     # SASS partials are not .html/.css
+    else:
+        markup_units = [("markup", f) for f in markup]
+    unit_order = backend_units + [("js", f) for f in scripts] + markup_units
     unassigned = list(unit_order)
 
-    def feasible(i: int, unit_file: str) -> bool:
-        # React + TypeScript code needs both courses (React alone or plain JavaScript is not enough).
-        if react and is_react_code_file(unit_file) and not can_write_react(members[i]):
-            return False
-        # Express routes are .js, the same language as the frontend: a JavaScript-only member could formally cover
-        # them but has never studied Express, so server .js files need the backend's own course (node).
-        # (Python server files are already limited to Python-family areas by the extension check.)
-        if (_is_backend_file(unit_file) and _ext(unit_file) == ".js"
-                and not any(_has_area(members[i], a) for a in family_areas)):
-            return False
-        return _area_for(members[i], held[i] + [unit_file], members, preferred) is not None
+    def feasible(i: int, unit: tuple) -> bool:
+        for unit_file in unit[1:]:
+            # React + TypeScript code needs both courses (React alone or plain JavaScript is not enough).
+            if react and is_react_code_file(unit_file) and not can_write_react(members[i]):
+                return False
+            # Express routes are .js, the same language as the frontend: a JavaScript-only member could formally
+            # cover them but has never studied Express, so server .js files need the backend's own course (node).
+            # (Python server files are already limited to Python-family areas by the extension check.)
+            if (_is_backend_file(unit_file) and _ext(unit_file) == ".js"
+                    and not any(_has_area(members[i], a) for a in family_areas)):
+                return False
+        return _area_for(members[i], held[i] + list(unit[1:]), members, preferred) is not None
 
-    def give(i: int, unit: tuple[str, str]) -> None:
-        held[i].append(unit[1])
-        weight[i] += 1 if unit[0] == "markup" else 2
+    def give(i: int, unit: tuple) -> None:
+        held[i] += unit[1:]
+        weight[i] += len(unit) - 1 if unit[0] == "markup" else 2
         unassigned.remove(unit)
 
     # The React frontend skeleton (build config, entry, router) is one piece: the integrator when they can
@@ -302,24 +350,24 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
     for i in sorted((i for i in range(n) if not held[i]), key=rank):
         markup_only = all(a == "html_css" for a in _candidate_areas(members[i]))
         kinds = ["markup", "js", "backend"] if markup_only else ["backend", "js", "markup"]
-        able_units = [u for u in unassigned if u[0] in kinds and feasible(i, u[1])]
+        able_units = [u for u in unassigned if u[0] in kinds and feasible(i, u)]
         # the piece the member still needs for the certificate first, then the usual kind order
         pick = min(able_units, key=lambda u: (-want_score(members[i], u[1], blueprint, _area_for(
-            members[i], held[i] + [u[1]], members, preferred)), kinds.index(u[0]), unassigned.index(u)), default=None)
+            members[i], held[i] + list(u[1:]), members, preferred)), kinds.index(u[0]), unassigned.index(u)), default=None)
         if pick is None:
             raise AssignmentImpossible(f"member {i} cannot take any piece")
         give(i, pick)
 
     # Pass 2: the rest, heaviest kinds first, to whoever can do it and has the least so far.
     for unit in list(unassigned):
-        able = [i for i in range(n) if feasible(i, unit[1])]
+        able = [i for i in range(n) if feasible(i, unit)]
         if ai_owner is not None and unit[0] != "backend" and len(able) > 1:
             able = [i for i in able if i != ai_owner] or able   # keep the AI owner's task a backend task
         if not able:
             raise AssignmentImpossible(f"nobody can take {unit[1]}")
         # workload first; a wanted piece only breaks ties between equally loaded members
         def pass2_key(i: int):
-            area = _area_for(members[i], held[i] + [unit[1]], members, preferred)
+            area = _area_for(members[i], held[i] + list(unit[1:]), members, preferred)
             return (weight[i], -want_score(members[i], unit[1], blueprint, area), -LEVELS.get(_level_in(members[i], area), 0), i)
         give(min(able, key=pass2_key), unit)
 
@@ -361,11 +409,12 @@ def assign_blueprint(blueprint: dict, members: list[dict]) -> list[dict]:
                                     and any(f.startswith("bot/handlers/") for f in held[i])) else []
         tasks.append({
             "assign_to_member_index": i,
-            "required_level": _level_in(members[i], area),
+            "required_level": _level_in(members[i], area, blueprint.get("kind") == "static"),
             "interface_contract": {"files": list(held[i]), "produces": list(produces[i]),
                                    "consumes": consumes, "skill_area": area},
             "depends_on": depends,
-            "estimated_hours": max(2, min(14, round(1.5 * len(held[i]) + 0.5 * len(produces[i])))),
+            "estimated_hours": (static_hours(held[i]) if blueprint.get("kind") == "static"
+                                else max(2, min(14, round(1.5 * len(held[i]) + 0.5 * len(produces[i]))))),
             "why": _why(members[i], held[i], blueprint, area),
         })
     return tasks

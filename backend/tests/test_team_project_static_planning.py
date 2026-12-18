@@ -370,7 +370,8 @@ async def test_team24_end_to_end_contract_ai_down_still_plans_on_the_blueprint(a
     js_c = json.loads(js_task.interface_contract_json)
     assert html_c["skill_area"] == "html_css" and html_task.required_level == "Intermediate"
     assert not any(f.endswith(".js") for f in html_c["files"])
-    assert js_c["skill_area"] == "javascript" and js_task.required_level == "Advanced"
+    # Advanced by course, but a fresh student's points level is below Advanced: a static project caps it (team 30)
+    assert js_c["skill_area"] == "javascript" and js_task.required_level == "Intermediate"
     assert all(f in allowed or f.startswith("frontend/tests/") for c in (html_c, js_c) for f in c["files"])
-    assert all(t.estimated_hours <= 14 for t in tasks)
+    assert all(6 <= t.estimated_hours <= 20 for t in tasks)      # the static band (team 30)
     assert "Tailwind" in " ".join(json.loads(html_task.acceptance_criteria_json))
