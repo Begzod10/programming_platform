@@ -1,10 +1,10 @@
-"""Printable tests for a teacher's groups, built from the courses their
-students have FINISHED (every active lesson completed). Read-only: nothing in
-the database is changed.
+"""Printable PDF tests for a teacher's groups, built from the LESSONS their
+students have completed. Read-only: nothing in the database is changed.
 
-A course goes into a group's test when at least one student of that group has
-finished it; the console shows how many did. For every group two files are
-written: the test itself and a separate answer key.
+A lesson counts for a group when at least one of its students completed it;
+lessons completed by more students are asked first. Writes two files: all
+groups' tests in one PDF, and all answer keys in another (so the answers don't
+get printed for the students).
 
     cd /home/student_platform/backend && source venv/bin/activate
     python scripts/export_group_tests.py                      # ikromovl9 (Chorvoq), 30 questions
@@ -12,31 +12,99 @@ written: the test itself and a separate answer key.
 """
 import argparse
 import asyncio
-import html
-import re
+import random
 import sys
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer
 from sqlalchemy import select
 
-from app.api.v1.endpoints.summative import _build_pool, _pick_balanced, _place_answers
+from app.api.v1.endpoints.summative import _build_pool, _place_answers
 from app.db import base as _base  # noqa: F401
 from app.db.database import AsyncSessionLocal
-from app.models.course import Course
 from app.models.group import Group, student_groups
-from app.models.lesson import Lesson, LessonCompletion
+from app.models.lesson import LessonCompletion
 from app.models.user import Student
 
 LETTERS = "ABCDEF"
+DEJAVU = Path("/usr/share/fonts/truetype/dejavu")
 
-PAGE = """<!doctype html><html lang="uz"><head><meta charset="utf-8"><title>{title}</title><style>
-body {{ font-family: Arial, sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; font-size: 14px; }}
-.q {{ margin: 0 0 14px; page-break-inside: avoid; }}
-.q b {{ display: block; margin-bottom: 4px; white-space: pre-wrap; }}
-.o {{ margin-left: 18px; white-space: pre-wrap; }}
-</style></head><body><h2>{title}</h2>{body}</body></html>"""
+
+def fonts():
+    """(regular, bold). DejaVu covers every character; the built-in Helvetica
+    is the fallback and only needs the Uzbek apostrophes simplified."""
+    try:
+        pdfmetrics.registerFont(TTFont("DejaVu", str(DEJAVU / "DejaVuSans.ttf")))
+        pdfmetrics.registerFont(TTFont("DejaVu-Bold", str(DEJAVU / "DejaVuSans-Bold.ttf")))
+        return "DejaVu", "DejaVu-Bold", False
+    except Exception:
+        return "Helvetica", "Helvetica-Bold", True
+
+
+def pick(pool, popularity, count):
+    """Round robin over the lessons, the most widely completed first, so every
+    taught lesson is asked once before any lesson is asked twice."""
+    groups = {}
+    for q in pool:
+        if q.get("lesson_id") is not None:  # course-wide quiz items may cover untaught topics
+            groups.setdefault(q["lesson_id"], []).append(q)
+    for items in groups.values():
+        random.shuffle(items)
+    order = sorted(groups, key=lambda lid: (-popularity.get(lid, 0), random.random()))
+    picked = []
+    while len(picked) < count and any(groups.values()):
+        for lid in order:
+            if groups[lid] and len(picked) < count:
+                picked.append(groups[lid].pop())
+    return picked
+
+
+def build_pdfs(tests, out: Path):
+    """tests: [(group name, questions)] -> (tests.pdf, answers.pdf)"""
+    regular, bold, simple = fonts()
+    title = ParagraphStyle("title", fontName=bold, fontSize=15, leading=19, spaceAfter=6)
+    head = ParagraphStyle("head", fontName=regular, fontSize=10, leading=14, spaceAfter=10)
+    question = ParagraphStyle("q", fontName=bold, fontSize=10.5, leading=14, spaceAfter=2)
+    option = ParagraphStyle("o", fontName=regular, fontSize=10, leading=13, leftIndent=14)
+
+    def p(text, style):
+        text = str(text)
+        if simple:
+            for ch in "ʻʼ‘’":
+                text = text.replace(ch, "'")
+            text = text.replace("“", '"').replace("”", '"').replace("—", "-").replace("–", "-")
+        return Paragraph(escape(text).replace("\n", "<br/>"), style)
+
+    test_story, key_story = [], []
+    for i, (name, questions) in enumerate(tests):
+        if i:
+            test_story.append(PageBreak())
+        test_story += [p(f"{name} - test", title),
+                       p("Ism-familiya: ______________________      Sana: ____________", head)]
+        key_story.append(p(f"{name} - javoblar", title))
+        keys = []
+        for n, q in enumerate(questions, 1):
+            block = [p(f"{n}. {q['text']}", question)]
+            block += [p(f"{LETTERS[j]}) {o}", option) for j, o in enumerate(q["options"])]
+            block.append(Spacer(1, 8))
+            test_story.append(KeepTogether(block))
+            keys.append(f"{n}-{LETTERS[q['correct']]}")
+        key_story += [p("     ".join(keys), head), Spacer(1, 12)]
+
+    out.mkdir(parents=True, exist_ok=True)
+    paths = (out / "chorvoq_testlar.pdf", out / "chorvoq_javoblar.pdf")
+    for path, story in zip(paths, (test_story, key_story)):
+        SimpleDocTemplate(str(path), pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                          topMargin=15 * mm, bottomMargin=15 * mm).build(story)
+    return paths
 
 
 async def main(teacher_login: str, count: int, out: Path) -> None:
@@ -50,55 +118,26 @@ async def main(teacher_login: str, count: int, out: Path) -> None:
         if not groups:
             sys.exit(f"{teacher_login} has no groups")
 
-        lesson_rows = (await db.execute(
-            select(Lesson.course_id, Lesson.id).where(Lesson.is_active.is_(True))
-        )).all()
-        course_lessons: dict = {}
-        for course_id, lesson_id in lesson_rows:
-            course_lessons.setdefault(course_id, set()).add(lesson_id)
-        titles = dict((await db.execute(select(Course.id, Course.title))).all())
-
-        out.mkdir(parents=True, exist_ok=True)
+        tests = []
         for group in groups:
-            student_ids = list((await db.execute(
-                select(student_groups.c.student_id).where(student_groups.c.group_id == group.id)
-            )).scalars().all())
-            done: dict = {}
-            if student_ids:
-                for sid, lid in (await db.execute(
-                    select(LessonCompletion.student_id, LessonCompletion.lesson_id)
-                    .where(LessonCompletion.student_id.in_(student_ids))
-                )).all():
-                    done.setdefault(sid, set()).add(lid)
-            finished = {
-                cid: n for cid, lessons in course_lessons.items()
-                if (n := sum(1 for s in student_ids if lessons <= done.get(s, set())))
-            }
-            print(f"\n{group.name}: {len(student_ids)} students")
-            for cid, n in sorted(finished.items(), key=lambda x: -x[1]):
-                print(f"   {titles.get(cid)} - finished by {n}/{len(student_ids)}")
+            popularity = {}
+            for (lesson_id,) in (await db.execute(
+                select(LessonCompletion.lesson_id)
+                .join(student_groups, student_groups.c.student_id == LessonCompletion.student_id)
+                .where(student_groups.c.group_id == group.id)
+            )).all():
+                popularity[lesson_id] = popularity.get(lesson_id, 0) + 1
+            pool = await _build_pool(db, list(popularity), "uz")
+            questions = _place_answers(pick(pool, popularity, count))
+            print(f"{group.name}: {len(popularity)} lessons completed, {len(questions)} questions"
+                  + ("" if questions else " -> skipped"))
+            if questions:
+                tests.append((group.name, questions))
 
-            lesson_ids = [lid for cid in finished for lid in course_lessons[cid]]
-            questions = _place_answers(_pick_balanced(await _build_pool(db, lesson_ids, "uz"), count))
-            if not questions:
-                print("   no finished courses with questions -> skipped")
-                continue
-
-            body, key = [], []
-            for i, q in enumerate(questions, 1):
-                opts = "".join(
-                    f'<div class="o">{LETTERS[j]}) {html.escape(o)}</div>' for j, o in enumerate(q["options"]))
-                body.append(f'<div class="q"><b>{i}. {html.escape(q["text"])}</b>{opts}</div>')
-                key.append(f"<div>{i}. {LETTERS[q['correct']]}</div>")
-            slug = re.sub(r"[^\w-]+", "_", group.name).strip("_") or "group"
-            slug = f"{slug}_{group.id}"
-            head = "<p>Ism-familiya: ______________________ &nbsp; Sana: ________</p>"
-            (out / f"{slug}_test.html").write_text(
-                PAGE.format(title=f"{html.escape(group.name)} - test", body=head + "".join(body)), encoding="utf-8")
-            (out / f"{slug}_javoblar.html").write_text(
-                PAGE.format(title=f"{html.escape(group.name)} - javoblar", body="".join(key)), encoding="utf-8")
-            print(f"   {len(questions)} questions -> {slug}_test.html")
-        print(f"\nFiles: {out}")
+    if not tests:
+        sys.exit("No group has completed lessons with questions.")
+    for path in build_pdfs(tests, out):
+        print(path)
 
 
 if __name__ == "__main__":
