@@ -253,6 +253,9 @@ class FinalizeBody(BaseModel):
     github_url: Optional[str] = Field(None, max_length=255)
     live_demo_url: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = None
+    # Alternative to github_url: the ref POST /teams/{id}/final-zip returned.
+    # Exactly one of the two is required (checked in finalize_team).
+    project_files: Optional[str] = Field(None, max_length=255)
 
 
 class PeerRatingItem(BaseModel):

@@ -296,6 +296,10 @@ const StudentTeamProject = () => {
     const [submittingId, setSubmittingId] = useState(null);
     const [finalizing, setFinalizing] = useState(false);
     const [finalUrl, setFinalUrl] = useState('');
+    // The final can be a GitHub repo or a ZIP (most beginner teams have no repo).
+    const [finalMode, setFinalMode] = useState('github');
+    const [finalFile, setFinalFile] = useState(null);
+    const [finalFileError, setFinalFileError] = useState('');
     const [meId, setMeId] = useState(null);
     const [ratingSubmitting, setRatingSubmitting] = useState(false);
     const [ratingSubmitted, setRatingSubmitted] = useState(false);
@@ -459,11 +463,26 @@ const StudentTeamProject = () => {
     const finalize = async (team) => {
         setFinalizing(true);
         setError(null);
+        setFormatWarnings([]);
         try {
+            let body;
+            if (finalMode === 'zip') {
+                // Two-step like submitTaskFile: final-zip validates + saves, finalize reviews.
+                const formData = new FormData();
+                formData.append('file', finalFile);
+                const uploadResult = await request(
+                    `${API_URL}v1/team-projects/teams/${team.id}/final-zip`, 'POST', formData,
+                );
+                setFormatWarnings(uploadResult?.format_warnings || []);
+                body = { project_files: uploadResult.project_files };
+            } else {
+                body = { github_url: finalUrl.trim() };
+            }
             await request(
                 `${API_URL}v1/team-projects/teams/${team.id}/finalize`,
-                'POST', JSON.stringify({ github_url: finalUrl.trim() }), headers(),
+                'POST', JSON.stringify(body), headers(),
             );
+            setFinalFile(null);
             await reload();
         } catch (e) {
             if (e?.response?.status === 409) await reload();  // closed meanwhile (or already finalized)
@@ -548,7 +567,7 @@ const StudentTeamProject = () => {
                             role="tab"
                             aria-selected={e.my_team.id === team.id}
                             className={`stp-switcher-tab${e.my_team.id === team.id ? ' stp-switcher-tab--active' : ''}`}
-                            onClick={() => { setSelectedTeamId(e.my_team.id); setRatingSubmitted(false); setMyRatings({}); setMyRatingsLoaded(false); setFinalUrl(''); }}
+                            onClick={() => { setSelectedTeamId(e.my_team.id); setRatingSubmitted(false); setMyRatings({}); setMyRatingsLoaded(false); setFinalUrl(''); setFinalFile(null); setFinalFileError(''); }}
                         >
                             {pickLang(e.my_team, 'project_title', lang) || e.my_team.name}
                         </button>
@@ -665,18 +684,59 @@ const StudentTeamProject = () => {
 
             {role === 'lead' && !team.closed_at && ((team.status !== 'submitted' && team.status !== 'reviewed') || team.can_refinalize) && (
                 <div className="stp-finalize">
-                    <div className="stp-submit-row" style={{ width: '100%' }}>
-                        <label className="stp-field-label" htmlFor="stp-final-url"><Link2 size={13} /> {ru ? 'Ссылка на GitHub итогового проекта' : "Yakuniy loyiha GitHub havolasi"}</label>
-                        <input
-                            id="stp-final-url"
-                            placeholder={ru ? 'https://github.com/polzovatel/proekt' : 'https://github.com/foydalanuvchi/loyiha'}
-                            value={finalUrl}
-                            onChange={e => setFinalUrl(e.target.value)}
-                        />
+                    <div className="stp-final-mode" role="radiogroup" aria-label={ru ? 'Как сдать финальный проект' : 'Yakuniy loyihani qanday topshirish'}>
+                        {[['github', ru ? 'Ссылка на GitHub' : 'GitHub havolasi', Link2],
+                          ['zip', ru ? 'ZIP-файл' : 'ZIP fayl', Upload]].map(([mode, label, Icon]) => (
+                            <button
+                                key={mode}
+                                type="button"
+                                role="radio"
+                                aria-checked={finalMode === mode}
+                                className={`stp-final-mode-btn${finalMode === mode ? ' stp-final-mode-btn--active' : ''}`}
+                                onClick={() => setFinalMode(mode)}
+                            >
+                                <Icon size={14} aria-hidden="true" /> {label}
+                            </button>
+                        ))}
                     </div>
+                    {finalMode === 'github' ? (
+                        <div key="final-github" className="stp-submit-row" style={{ width: '100%' }}>
+                            <label className="stp-field-label" htmlFor="stp-final-url"><Link2 size={13} /> {ru ? 'Ссылка на GitHub итогового проекта' : "Yakuniy loyiha GitHub havolasi"}</label>
+                            <input
+                                id="stp-final-url"
+                                placeholder={ru ? 'https://github.com/polzovatel/proekt' : 'https://github.com/foydalanuvchi/loyiha'}
+                                value={finalUrl}
+                                onChange={e => setFinalUrl(e.target.value)}
+                            />
+                        </div>
+                    ) : (
+                        <div key="final-zip" className="stp-submit-row" style={{ width: '100%' }}>
+                            <label className="stp-field-label" htmlFor="stp-final-file"><Upload size={13} /> {ru ? 'ZIP-файл итогового проекта' : 'Yakuniy loyiha ZIP fayli'}</label>
+                            <input
+                                id="stp-final-file"
+                                type="file"
+                                accept=".zip"
+                                onChange={e => {
+                                    const picked = e.target.files?.[0] || null;
+                                    setFinalFileError('');
+                                    if (picked && picked.size > 15 * 1024 * 1024) {
+                                        setFinalFile(null);
+                                        setFinalFileError(ru ? 'Файл не должен быть больше 15 МБ' : "Fayl 15MB dan katta bo'lmasligi kerak");
+                                        e.target.value = '';
+                                        return;
+                                    }
+                                    setFinalFile(picked);
+                                }}
+                            />
+                            {finalFileError && <p className="stp-file-error">{finalFileError}</p>}
+                            <p className="stp-muted">{ru ? 'Весь проект одним ZIP-архивом (.html, .css, .js…), до 15 МБ.' : "Butun loyiha bitta ZIP arxivda (.html, .css, .js…), 15MB gacha."}</p>
+                        </div>
+                    )}
                     <button
                         className="stp-btn stp-btn--primary stp-btn--finalize"
-                        disabled={!allApproved || finalizing || !/^https?:\/\//i.test(finalUrl.trim())}
+                        disabled={!allApproved || finalizing || (finalMode === 'zip'
+                            ? !finalFile
+                            : !/^https?:\/\//i.test(finalUrl.trim()))}
                         onClick={() => finalize(team)}
                     >
                         <Rocket size={16} /> {finalizing ? (ru ? 'Отправка…' : 'Yuborilmoqda…') : (ru ? 'Отправить финальный проект' : "Yakuniy loyihani topshirish")}

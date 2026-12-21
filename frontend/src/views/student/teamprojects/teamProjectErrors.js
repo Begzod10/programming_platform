@@ -24,8 +24,10 @@ const RU = {
     'Jamoa allaqachon yakunlangan': 'Команда уже завершила проект',
     'Jamoa yopilgan': 'Команда закрыта',
     'Barcha vazifalar tasdiqlanmagan': 'Подтверждены не все задания',
-    'Yakuniy loyiha uchun GitHub havolasini kiriting (https://github.com/...)':
-        'Укажите ссылку на GitHub для финального проекта (https://github.com/...)',
+    'Yakuniy loyiha uchun GitHub havolasini kiriting (https://github.com/...) yoki ZIP fayl yuklang':
+        'Укажите ссылку на GitHub для финального проекта (https://github.com/...) или загрузите ZIP-файл',
+    'GitHub havolasi yoki ZIP fayldan faqat bittasini yuboring':
+        'Отправьте что-то одно: ссылку на GitHub или ZIP-файл',
     "GitHub repozitoriy topilmadi yoki yopiq (private). Uni public qiling va qayta urinib ko'ring.":
         'Репозиторий GitHub не найден или закрыт (private). Сделайте его публичным и попробуйте снова.',
     'Baholash faqat jamoa yakunlangandan keyin mumkin': 'Оценивать можно только после завершения проекта командой',
