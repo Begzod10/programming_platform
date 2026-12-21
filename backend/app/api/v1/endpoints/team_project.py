@@ -848,15 +848,17 @@ async def _repo_taken_by_outsider(db: AsyncSession, url: str, team_id: int) -> b
     return any(_repo_key(u) == key for u in urls)
 
 
-async def _zip_ref_used_elsewhere(db: AsyncSession, ref: str, task_id: Optional[int] = None) -> bool:
+async def _zip_ref_used_elsewhere(db: AsyncSession, ref: str, task_id: Optional[int] = None,
+                                  project_id: Optional[int] = None) -> bool:
     task_q = select(TeamProjectTask.id).where(TeamProjectTask.submission_files == ref)
     if task_id is not None:
         task_q = task_q.where(TeamProjectTask.id != task_id)
     if (await db.execute(task_q.limit(1))).first() is not None:
         return True
-    return (await db.execute(
-        select(Project.id).where(Project.project_files == ref).limit(1)
-    )).first() is not None
+    project_q = select(Project.id).where(Project.project_files == ref)
+    if project_id is not None:
+        project_q = project_q.where(Project.id != project_id)
+    return (await db.execute(project_q.limit(1))).first() is not None
 
 
 async def _remove_zip_if_unused(db: AsyncSession, ref: str) -> None:
@@ -870,6 +872,54 @@ async def _remove_zip_if_unused(db: AsyncSession, ref: str) -> None:
         (PROJECTS_UPLOAD_DIR / ref.rsplit("/", 1)[-1]).unlink(missing_ok=True)
     except Exception as e:
         logger.warning("[team-project] could not remove old ZIP %s: %s", ref, e)
+
+ZIP_MAX_BYTES = 15 * 1024 * 1024
+
+
+async def _read_valid_zip(file: UploadFile) -> bytes:
+    """Read an uploaded ZIP and refuse anything the AI review could never
+    pass: wrong type, empty, over 15MB, broken, no real files, plain text
+    only, or no readable code file. Shared by the task and final uploads."""
+    import zipfile
+    import io
+
+    allowed_types = ["application/zip", "application/x-zip-compressed", "application/octet-stream"]
+    if file.content_type not in allowed_types:
+        raise HTTPException(status_code=400, detail="Faqat ZIP fayl!")
+
+    contents = await file.read()
+    if len(contents) == 0:
+        raise HTTPException(status_code=400, detail="ZIP fayl bo'sh!")
+    if len(contents) > ZIP_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="ZIP fayl 15MB dan katta!")
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(contents)) as zf:
+            real_files = [n for n in zf.namelist() if not n.endswith("/")]
+            if not real_files:
+                raise HTTPException(status_code=400, detail="ZIP ichida fayl yo'q!")
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="Noto'g'ri ZIP fayl!")
+
+    # Same gate projects.py's upload-zip uses: reject anything that would
+    # only ever fail AI review later (a ZIP that's just images/binaries),
+    # rather than letting the task sit "submitted" forever with no code to
+    # actually review.
+    txt_only = zip_plain_text_only_names(contents)
+    if txt_only:
+        raise HTTPException(
+            status_code=400,
+            detail=PLAIN_TEXT_UPLOAD_MESSAGE.format(files=", ".join(txt_only[:5])),
+        )
+    if not zip_bytes_have_code_file(contents):
+        raise HTTPException(
+            status_code=400,
+            detail="ZIP'da o'qiladigan kod fayli yo'q (faqat rasm/binar yoki "
+                   "arxiv fayllar bor). Haqiqiy loyiha fayllaringizni "
+                   "(.html, .css, .js va h.k.) to'g'ridan-to'g'ri ZIP qiling.",
+        )
+    return contents
+
 
 # ── Student: upload a ZIP for a task (alternative to a GitHub URL) ─────────
 # Two-step by design, mirroring app/api/v1/endpoints/projects.py's own
@@ -886,9 +936,6 @@ async def upload_task_zip(
         db: AsyncSession = Depends(get_db),
         student: Student = Depends(get_current_student),
 ):
-    import zipfile
-    import io
-
     task = (await db.execute(
         select(TeamProjectTask).where(
             TeamProjectTask.id == task_id, TeamProjectTask.team_id == team_id,
@@ -919,41 +966,7 @@ async def upload_task_zip(
     # team's work is submitted. A late submission is accepted (submitted_at > deadline_at
     # shows it) — the teacher can still extend the deadline for everyone.
 
-    allowed_types = ["application/zip", "application/x-zip-compressed", "application/octet-stream"]
-    if file.content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail="Faqat ZIP fayl!")
-
-    contents = await file.read()
-    if len(contents) == 0:
-        raise HTTPException(status_code=400, detail="ZIP fayl bo'sh!")
-    if len(contents) > 15 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="ZIP fayl 15MB dan katta!")
-
-    try:
-        with zipfile.ZipFile(io.BytesIO(contents)) as zf:
-            real_files = [n for n in zf.namelist() if not n.endswith("/")]
-            if not real_files:
-                raise HTTPException(status_code=400, detail="ZIP ichida fayl yo'q!")
-    except zipfile.BadZipFile:
-        raise HTTPException(status_code=400, detail="Noto'g'ri ZIP fayl!")
-
-    # Same gate projects.py's upload-zip uses: reject anything that would
-    # only ever fail AI review later (a ZIP that's just images/binaries),
-    # rather than letting the task sit "submitted" forever with no code to
-    # actually review.
-    txt_only = zip_plain_text_only_names(contents)
-    if txt_only:
-        raise HTTPException(
-            status_code=400,
-            detail=PLAIN_TEXT_UPLOAD_MESSAGE.format(files=", ".join(txt_only[:5])),
-        )
-    if not zip_bytes_have_code_file(contents):
-        raise HTTPException(
-            status_code=400,
-            detail="ZIP'da o'qiladigan kod fayli yo'q (faqat rasm/binar yoki "
-                   "arxiv fayllar bor). Haqiqiy loyiha fayllaringizni "
-                   "(.html, .css, .js va h.k.) to'g'ridan-to'g'ri ZIP qiling.",
-        )
+    contents = await _read_valid_zip(file)
 
     filename = f"{uuid.uuid4()}.zip"
     filepath = PROJECTS_UPLOAD_DIR / filename
@@ -1578,6 +1591,62 @@ async def settle_team_points(db: AsyncSession, team: TeamProjectTeam) -> bool:
 
 
 # ── Student (lead): finalize ─────────────────────────────────────────────────
+async def _final_retry_state(db: AsyncSession, team: TeamProjectTeam):
+    """(existing final Project or None, may the lead finalize again?).
+    Raises 409 when the team is already finalized and may not retry.
+
+    Without this, calling finalize twice (double-click, retry after a slow
+    response) creates a second Project row and silently overwrites
+    final_project_id. One exception: the final Project came back Rejected —
+    either WITHOUT a review (private/empty repo, unreadable link —
+    project_service.submit_project's 400 path) or graded below 75. The lead
+    may finalize again with a fixed repo or ZIP; the same Project row is
+    reused (never a second one) and its old grade is cleared so the AI
+    reviews it again. "reviewed" is accepted too: before this fix
+    settle_team_points closed a team on a graded rejection, so older rows
+    are stuck there."""
+    existing_final = None
+    if team.final_project_id:
+        existing_final = (await db.execute(
+            select(Project).where(Project.id == team.final_project_id)
+        )).scalar_one_or_none()
+    can_retry = (
+        team.status in (TeamStatus.submitted, TeamStatus.reviewed)
+        and existing_final is not None and existing_final.status == "Rejected"
+    )
+    if team.status in (TeamStatus.submitted, TeamStatus.reviewed) and not can_retry:
+        raise HTTPException(status_code=409, detail="Jamoa allaqachon yakunlangan")
+    return existing_final, can_retry
+
+
+# Lead uploads the team's final as a ZIP (alternative to a GitHub URL: most
+# new teams are HTML/CSS beginners without repos). Same two-step shape as
+# upload_task_zip: this only validates + saves the file and returns a ref;
+# POST .../finalize with {"project_files": ref} does the rest.
+@router.post("/teams/{team_id}/final-zip")
+async def upload_final_zip(
+        team_id: int,
+        file: UploadFile = File(...),
+        db: AsyncSession = Depends(get_db),
+        student: Student = Depends(get_current_student),
+):
+    team = (await db.execute(
+        select(TeamProjectTeam).where(TeamProjectTeam.id == team_id)
+    )).scalar_one_or_none()
+    if team is None:
+        raise HTTPException(status_code=404, detail="Jamoa topilmadi")
+    if team.lead_student_id != student.id:
+        raise HTTPException(status_code=403, detail="Faqat jamoa integratori yakunlashi mumkin")
+    _guard_team_not_closed(team)
+    await _final_retry_state(db, team)
+
+    contents = await _read_valid_zip(file)
+    filename = f"{uuid.uuid4()}.zip"
+    with open(PROJECTS_UPLOAD_DIR / filename, "wb") as f:
+        f.write(contents)
+    return {"project_files": f"/uploads/projects/{filename}", "format_warnings": zip_format_warnings(contents)}
+
+
 @router.post("/teams/{team_id}/finalize", response_model=TeamRead)
 async def finalize_team(
         team_id: int, body: FinalizeBody,
@@ -1595,52 +1664,48 @@ async def finalize_team(
     if team.lead_student_id != student.id:
         raise HTTPException(status_code=403, detail="Faqat jamoa integratori yakunlashi mumkin")
     _guard_team_not_closed(team)
-    # Without this, calling finalize twice (double-click, retry after a slow
-    # response) creates a second Project row and silently overwrites
-    # final_project_id — found while reviewing this endpoint, not reported.
-    # One exception: the final Project came back Rejected — either WITHOUT a
-    # review (private/empty repo, unreadable link — project_service.
-    # submit_project's 400 path) or graded below 75. The lead may finalize
-    # again with a fixed repo; the same Project row is reused (never a second
-    # one) and its old grade is cleared so the AI reviews it again.
-    # "reviewed" is accepted too: before this fix settle_team_points closed a
-    # team on a graded rejection, so older rows are stuck there.
-    existing_final = None
-    if team.final_project_id:
-        existing_final = (await db.execute(
-            select(Project).where(Project.id == team.final_project_id)
-        )).scalar_one_or_none()
-    can_retry = (
-        team.status in (TeamStatus.submitted, TeamStatus.reviewed)
-        and existing_final is not None and existing_final.status == "Rejected"
-    )
-    if team.status in (TeamStatus.submitted, TeamStatus.reviewed) and not can_retry:
-        raise HTTPException(status_code=409, detail="Jamoa allaqachon yakunlangan")
+    existing_final, can_retry = await _final_retry_state(db, team)
     if not team.tasks or any(t.status != TaskStatus.approved for t in team.tasks):
         raise HTTPException(status_code=400, detail="Barcha vazifalar tasdiqlanmagan")
-    # The final Project goes through the AI review, which rejects a project with
-    # no repository outright. Refuse BEFORE anything is created.
-    github_url = (body.github_url or "").strip()
-    if parse_github_url(github_url) is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Yakuniy loyiha uchun GitHub havolasini kiriting (https://github.com/...)",
-        )
-    # Same check task submit does: a private or missing repo can never pass
-    # the review, so say so now instead of parking the team without points.
-    if await github_repo_is_missing(github_url):
-        raise HTTPException(
-            status_code=400,
-            detail="GitHub repozitoriy topilmadi yoki yopiq (private). Uni public qiling va qayta urinib ko'ring.",
-        )
+    # Exactly one of a GitHub repo or an uploaded ZIP. The final Project goes
+    # through the AI review, which rejects a project with neither outright:
+    # refuse BEFORE anything is created.
+    github_url = (body.github_url or "").strip() or None
+    zip_ref = (body.project_files or "").strip() or None
+    if github_url and zip_ref:
+        raise HTTPException(status_code=400, detail="GitHub havolasi yoki ZIP fayldan faqat bittasini yuboring")
+    if zip_ref:
+        if not _ZIP_REF_RE.match(zip_ref) or not (PROJECTS_UPLOAD_DIR / zip_ref.rsplit("/", 1)[-1]).is_file():
+            raise HTTPException(status_code=400, detail=BAD_ZIP_REF_MSG)
+        # The rejected final being retried may keep its own ZIP.
+        if await _zip_ref_used_elsewhere(
+                db, zip_ref, project_id=existing_final.id if can_retry else None):
+            raise HTTPException(status_code=400, detail=ZIP_TAKEN_MSG)
+    else:
+        if parse_github_url(github_url or "") is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Yakuniy loyiha uchun GitHub havolasini kiriting (https://github.com/...) yoki ZIP fayl yuklang",
+            )
+        # Same check task submit does: a private or missing repo can never pass
+        # the review, so say so now instead of parking the team without points.
+        if await github_repo_is_missing(github_url):
+            raise HTTPException(
+                status_code=400,
+                detail="GitHub repozitoriy topilmadi yoki yopiq (private). Uni public qiling va qayta urinib ko'ring.",
+            )
 
     stack = TECH_STACKS_BY_KEY.get(team.tech_stack)
     technologies = [t for t in (stack["frontend"], stack["backend"]) if t] if stack else []   # static: no backend
 
     project_service = ProjectService(db)
+    replaced_zip = None
     if can_retry:
         project = existing_final
+        if project.project_files and project.project_files != zip_ref:
+            replaced_zip = project.project_files
         project.github_url = github_url
+        project.project_files = zip_ref
         project.live_demo_url = body.live_demo_url
         if body.description:
             project.description = body.description
@@ -1661,9 +1726,14 @@ async def finalize_team(
             title=team.project_title or "Jamoaviy loyiha",
             description=body.description or team.project_description or "Jamoaviy loyiha yakuniy topshirig'i",
             github_url=github_url,
+            project_files=zip_ref,
             live_demo_url=body.live_demo_url,
             technologies_used=technologies,
         ))
+    if replaced_zip:
+        await _remove_zip_if_unused(db, replaced_zip)
+    # Same review projects.py runs for ZIP projects: run_ai_review_for_project
+    # reads project_files via fetch_zip_snapshot when there is no github_url.
     await project_service.submit_project(project.id, student.id)
 
     team.final_project_id = project.id
@@ -1676,8 +1746,10 @@ async def finalize_team(
     ))
     await db.commit()
     # Full Stack "Git workflow": re-read every member's merged + approved PRs now that the final is in.
-    # Own session, errors swallowed — never blocks or fails this request.
-    spawn_background_task(refresh_git_checks_for_team(team.id))
+    # Own session, errors swallowed — never blocks or fails this request. A ZIP final has no repo,
+    # so it earns no Git-workflow credit.
+    if github_url:
+        spawn_background_task(refresh_git_checks_for_team(team.id))
 
     # submit_project() runs the AI review SYNCHRONOUSLY, so project.reviewed_at
     # is usually set by now (grep "runs the AI review SYNCHRONOUSLY" in

@@ -234,6 +234,81 @@ describe('StudentTeamProject — finalize needs the repo link', () => {
   });
 });
 
+describe('StudentTeamProject — finalize with a ZIP', () => {
+  const leadEntry = () => ({
+    ...baseEntry({ tasks: [baseTask({ status: 'approved' })] }),
+    my_role: 'lead',
+  });
+  const zipFile = () => new File(['PK'], 'final.zip', { type: 'application/zip' });
+
+  test('switching to "ZIP fayl" swaps the link for a file input; upload then finalize with the ref', async () => {
+    mockRequest.mockResolvedValueOnce([leadEntry()]);
+    render(<StudentTeamProject />);
+
+    await screen.findByLabelText('Yakuniy loyiha GitHub havolasi');
+    fireEvent.click(screen.getByRole('radio', { name: /ZIP fayl/ }));
+    expect(screen.queryByLabelText('Yakuniy loyiha GitHub havolasi')).not.toBeInTheDocument();
+
+    const btn = screen.getByRole('button', { name: /Yakuniy loyihani topshirish/ });
+    expect(btn).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Yakuniy loyiha ZIP fayli'), { target: { files: [zipFile()] } });
+    expect(btn).toBeEnabled();
+
+    mockRequest.mockResolvedValueOnce({ project_files: '/uploads/projects/abc.zip', format_warnings: [] }); // upload
+    mockRequest.mockResolvedValueOnce({});            // finalize
+    mockRequest.mockResolvedValueOnce([leadEntry()]); // reload
+    fireEvent.click(btn);
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledTimes(4));
+    const [upUrl, upMethod, upBody] = mockRequest.mock.calls[1];
+    expect(upUrl).toMatch(/teams\/5\/final-zip$/);
+    expect(upMethod).toBe('POST');
+    expect(upBody).toBeInstanceOf(FormData);
+    expect(upBody.get('file').name).toBe('final.zip');
+    const [finUrl, , finBody] = mockRequest.mock.calls[2];
+    expect(finUrl).toMatch(/teams\/5\/finalize$/);
+    expect(JSON.parse(finBody)).toEqual({ project_files: '/uploads/projects/abc.zip' });
+  });
+
+  test('switching back to "GitHub havolasi" sends only the link', async () => {
+    mockRequest.mockResolvedValueOnce([leadEntry()]);
+    render(<StudentTeamProject />);
+
+    await screen.findByLabelText('Yakuniy loyiha GitHub havolasi');
+    fireEvent.click(screen.getByRole('radio', { name: /ZIP fayl/ }));
+    fireEvent.change(screen.getByLabelText('Yakuniy loyiha ZIP fayli'), { target: { files: [zipFile()] } });
+    fireEvent.click(screen.getByRole('radio', { name: /GitHub havolasi/ }));
+    fireEvent.change(screen.getByLabelText('Yakuniy loyiha GitHub havolasi'),
+      { target: { value: 'https://github.com/foo/bar' } });
+
+    mockRequest.mockResolvedValueOnce({});
+    mockRequest.mockResolvedValueOnce([leadEntry()]);
+    fireEvent.click(screen.getByRole('button', { name: /Yakuniy loyihani topshirish/ }));
+
+    await waitFor(() => expect(mockRequest).toHaveBeenCalledTimes(3));
+    const [url, , body] = mockRequest.mock.calls[1];
+    expect(url).toMatch(/teams\/5\/finalize$/);
+    expect(JSON.parse(body)).toEqual({ github_url: 'https://github.com/foo/bar' });
+  });
+
+  test('a rejected ZIP upload shows the backend reason and does not finalize', async () => {
+    mockRequest.mockResolvedValueOnce([leadEntry()]);
+    render(<StudentTeamProject />);
+
+    await screen.findByLabelText('Yakuniy loyiha GitHub havolasi');
+    fireEvent.click(screen.getByRole('radio', { name: /ZIP fayl/ }));
+    fireEvent.change(screen.getByLabelText('Yakuniy loyiha ZIP fayli'), { target: { files: [zipFile()] } });
+
+    const err = new Error('bad');
+    err.response = { status: 400, data: { error: { message: "ZIP fayl bo'sh!" } } };
+    mockRequest.mockRejectedValueOnce(err);
+    fireEvent.click(screen.getByRole('button', { name: /Yakuniy loyihani topshirish/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent("ZIP fayl bo'sh!");
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('StudentTeamProject — final project rejected without a review', () => {
   const rejected = (role) => ({
     ...baseEntry({
