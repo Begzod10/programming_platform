@@ -700,7 +700,7 @@ const StudentTeamProject = () => {
                         ))}
                     </div>
                     {finalMode === 'github' ? (
-                        <div className="stp-submit-row" style={{ width: '100%' }}>
+                        <div key="final-github" className="stp-submit-row" style={{ width: '100%' }}>
                             <label className="stp-field-label" htmlFor="stp-final-url"><Link2 size={13} /> {ru ? 'Ссылка на GitHub итогового проекта' : "Yakuniy loyiha GitHub havolasi"}</label>
                             <input
                                 id="stp-final-url"
@@ -710,7 +710,7 @@ const StudentTeamProject = () => {
                             />
                         </div>
                     ) : (
-                        <div className="stp-submit-row" style={{ width: '100%' }}>
+                        <div key="final-zip" className="stp-submit-row" style={{ width: '100%' }}>
                             <label className="stp-field-label" htmlFor="stp-final-file"><Upload size={13} /> {ru ? 'ZIP-файл итогового проекта' : 'Yakuniy loyiha ZIP fayli'}</label>
                             <input
                                 id="stp-final-file"
