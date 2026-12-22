@@ -267,6 +267,8 @@ async def _reconcile_indexes(conn) -> None:
         # 2026-12-14: last login / last seen per user (app/services/presence.py); empty until used.
         text("ALTER TABLE students ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITH TIME ZONE"),
         text("ALTER TABLE students ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITH TIME ZONE"),
+        # 2026-12-22: last week's points, snapshotted by the Monday reset (Telegram group weekly report).
+        text("ALTER TABLE rankings ADD COLUMN IF NOT EXISTS last_week_points INTEGER"),
         # 2026-10-13: teachers archive team projects that are over.
         text("ALTER TABLE team_projects ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ"),
         # 2026-11-04: teachers can revert a penalty; wallet part is stored so the refund is exact.

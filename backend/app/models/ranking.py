@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal, TYPE_CHECKING
+from typing import Literal, Optional, TYPE_CHECKING
 from sqlalchemy import Integer, Float, ForeignKey, DateTime, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base_class import Base
@@ -22,6 +22,9 @@ class Ranking(Base):
     weekly_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     monthly_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     total_points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Snapshot of the finished week's points (weekly + Sunday's daily), taken by the Monday reset; null until
+    # the first reset after this column was added. The Telegram group's Sunday report compares against it.
+    last_week_points: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     global_rank: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     daily_rank: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

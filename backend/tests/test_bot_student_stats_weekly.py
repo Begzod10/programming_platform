@@ -168,14 +168,14 @@ async def test_todays_projects_count_submissions_and_points_graded_today(async_c
     await _project_submission(sid, submitted=now - timedelta(days=3), points=70, updated=now)   # graded today
     await _project_submission(sid, submitted=now - timedelta(days=3), points=50)  # old, graded long ago
     body = await _stats(async_client, monkeypatch, sid)
-    assert body["daily_projects"] == {"submitted": 2, "points": 160}
+    assert (body["daily_projects"]["submitted"], body["daily_projects"]["points"]) == (2, 160)
 
 
 async def test_no_activity_today_gives_zero_daily_blocks(async_client, monkeypatch):
     sid, _, _ = await _setup()
     body = await _stats(async_client, monkeypatch, sid)
     assert body["daily_exercises"] == {"total": 0, "correct": 0, "points": 0}
-    assert body["daily_projects"] == {"submitted": 0, "points": 0}
+    assert (body["daily_projects"]["submitted"], body["daily_projects"]["points"]) == (0, 0)
 
 
 def test_the_day_starts_at_midnight_tashkent():
@@ -185,3 +185,129 @@ def test_the_day_starts_at_midnight_tashkent():
     assert _day_start_utc(datetime(2026, 11, 9, 14, tzinfo=timezone.utc)) == datetime(2026, 11, 8, 19, tzinfo=timezone.utc)
     # 2026-11-08 20:00 UTC = 01:00 Tashkent on the 9th -> still the 9th
     assert _day_start_utc(datetime(2026, 11, 8, 20, tzinfo=timezone.utc)) == datetime(2026, 11, 8, 19, tzinfo=timezone.utc)
+
+
+# ---- group-report comments + Sunday weekly group report (2026-12-22) ----
+
+async def _project(sid, *, status, grade=None, submitted=None, reviewed=None):
+    async with AsyncSessionLocal() as db:
+        db.add(Project(student_id=sid, title="P", description="d", difficulty_level="Beginner",
+                       status=status, grade=grade, submitted_at=submitted, reviewed_at=reviewed))
+        await db.commit()
+
+
+async def _ranking(sid, **values):
+    async with AsyncSessionLocal() as db:
+        r = (await db.execute(select(Ranking).where(Ranking.student_id == sid))).scalar_one_or_none()
+        if r is None:
+            r = Ranking(student_id=sid)
+            db.add(r)
+        for k, v in values.items():
+            setattr(r, k, v)
+        await db.commit()
+
+
+async def test_todays_reviews_give_approved_rejected_grades_and_pending(async_client, monkeypatch):
+    sid, _, _ = await _setup()
+    now = utcnow()
+    await _project(sid, status="Approved", grade="A", submitted=now, reviewed=now)
+    await _project(sid, status="Approved", grade="B", submitted=now - timedelta(days=3), reviewed=now)
+    await _project(sid, status="Rejected", grade="F", submitted=now, reviewed=now)
+    await _project(sid, status="Submitted", submitted=now)
+    await _project(sid, status="Approved", grade="C", submitted=now - timedelta(days=5),
+                   reviewed=now - timedelta(days=4))          # reviewed on an earlier day
+    body = await _stats(async_client, monkeypatch, sid)
+    dp = body["daily_projects"]
+    assert dp["approved"] == 2 and dp["rejected"] == 1 and dp["pending"] == 1
+    assert sorted(dp["grades"]) == ["A", "B"]
+
+
+async def test_daily_points_come_from_the_ranking(async_client, monkeypatch):
+    sid, _, _ = await _setup()
+    await _ranking(sid, daily_points=42)
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["daily_points"] == 42
+
+
+async def test_last_active_at_falls_back_to_the_latest_activity_when_never_seen(async_client, monkeypatch):
+    sid, _, ex = await _setup()
+    when = utcnow() - timedelta(days=4)
+    await _submit(sid, ex, True, when)
+    await _submit(sid, ex, True, when - timedelta(days=2))
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["last_active_at"][:16] == when.isoformat()[:16]
+
+
+async def test_last_active_at_prefers_a_later_last_seen(async_client, monkeypatch):
+    sid, _, ex = await _setup()
+    seen = utcnow() - timedelta(hours=1)
+    await _submit(sid, ex, True, utcnow() - timedelta(days=4))
+    async with AsyncSessionLocal() as db:
+        s = await db.get(Student, sid)
+        s.last_seen_at = seen
+        await db.commit()
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["last_active_at"][:16] == seen.isoformat()[:16]
+
+
+async def test_last_active_at_is_null_without_any_trace(async_client, monkeypatch):
+    sid, _, _ = await _setup()
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["last_active_at"] is None
+
+
+async def test_weekly_active_days_count_distinct_days_with_any_work(async_client, monkeypatch):
+    from app.api.v1.endpoints import bot_stats
+    sid, lessons, ex = await _setup()
+    now = utcnow()
+    monkeypatch.setattr(bot_stats, "_week_start_utc", lambda now=None: utcnow() - timedelta(days=3))
+    await _submit(sid, ex, True, now)
+    await _submit(sid, ex, False, now)
+    await _complete(sid, lessons[0], now - timedelta(days=1))
+    await _project(sid, status="Submitted", submitted=now - timedelta(days=1))
+    await _submit(sid, ex, True, now - timedelta(days=6))     # before the week
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["weekly_active_days"] == 2
+
+
+async def test_weekly_projects_count_submissions_and_reviews_this_week(async_client, monkeypatch):
+    from app.api.v1.endpoints import bot_stats
+    sid, _, _ = await _setup()
+    now = utcnow()
+    monkeypatch.setattr(bot_stats, "_week_start_utc", lambda now=None: utcnow() - timedelta(days=3))
+    await _project(sid, status="Approved", grade="A", submitted=now, reviewed=now)
+    await _project(sid, status="Rejected", grade="F", submitted=now - timedelta(days=1), reviewed=now)
+    await _project(sid, status="Approved", grade="B", submitted=now - timedelta(days=9),
+                   reviewed=now - timedelta(days=8))          # last week entirely
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["weekly_projects"] == {"submitted": 2, "approved": 1, "rejected": 1}
+
+
+async def test_last_week_points_are_reported_and_null_until_the_first_snapshot(async_client, monkeypatch):
+    sid, _, _ = await _setup()
+    await _ranking(sid, weekly_points=5)
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["last_week_points"] is None
+    await _ranking(sid, last_week_points=500)
+    body = await _stats(async_client, monkeypatch, sid)
+    assert body["last_week_points"] == 500
+
+
+async def test_the_weekly_reset_snapshots_the_whole_week_including_sunday(async_client):
+    from app.services.ranking_service import RankingService
+    sid, _, _ = await _setup()
+    await _ranking(sid, weekly_points=100, daily_points=30, monthly_points=200)
+    async with AsyncSessionLocal() as db:
+        await RankingService(db).reset_weekly_points()
+    async with AsyncSessionLocal() as db:
+        r = (await db.execute(select(Ranking).where(Ranking.student_id == sid))).scalar_one()
+        # Sunday's points belong to the week that ended, whichever midnight job runs first
+        assert (r.last_week_points, r.weekly_points, r.daily_points, r.monthly_points) == (130, 0, 0, 230)
+
+
+async def test_startup_adds_the_last_week_points_column_on_prod():
+    from app.db.database import _reconcile_indexes
+    from tests.test_last_login_tracking import _RecordingConn
+    conn = _RecordingConn()
+    await _reconcile_indexes(conn)
+    assert "ALTER TABLE rankings ADD COLUMN IF NOT EXISTS last_week_points INTEGER" in conn.sql

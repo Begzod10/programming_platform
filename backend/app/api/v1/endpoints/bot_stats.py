@@ -14,6 +14,7 @@ from app.models.exercise import ExerciseSubmission, Exercise
 from app.models.submission import Submission
 from app.models.course import Course, student_courses
 from app.models.ranking import Ranking
+from app.models.project import Project
 
 router = APIRouter()
 
@@ -24,6 +25,11 @@ def _day_start_utc(now: Optional[datetime] = None) -> datetime:
     """Today's 00:00 Asia/Tashkent as an aware UTC datetime ("today" for the group report)."""
     local = (now or datetime.now(timezone.utc)).astimezone(_TASHKENT)
     return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+def _aware(ts: datetime) -> datetime:
+    """SQLite hands back naive datetimes; they are UTC."""
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
 def _week_start_utc(now: Optional[datetime] = None) -> datetime:
@@ -219,7 +225,56 @@ async def get_student_stats(
             Submission.student_id == student_id, Submission.points_earned > 0,
             Submission.updated_at >= day_start)
     )).scalar() or 0
-    daily_projects = {"submitted": int(submitted_today), "points": int(graded_points)}
+    reviewed_today = (await db.execute(
+        select(Project.status, Project.grade).where(
+            Project.student_id == student_id, Project.reviewed_at >= day_start)
+    )).all()
+    pending = (await db.execute(
+        select(func.count(Project.id)).where(Project.student_id == student_id, Project.status == "Submitted")
+    )).scalar() or 0
+    daily_projects = {
+        "submitted": int(submitted_today), "points": int(graded_points),
+        "approved": sum(1 for st, _ in reviewed_today if st == "Approved"),
+        "rejected": sum(1 for st, _ in reviewed_today if st == "Rejected"),
+        "pending": int(pending),
+        "grades": [g for st, g in reviewed_today if st == "Approved" and g],
+    }
+
+    # This week's projects and the days the student actually worked (Tashkent calendar days).
+    week_projects = (await db.execute(
+        select(Project.submitted_at, Project.reviewed_at, Project.status).where(
+            Project.student_id == student_id,
+            or_(Project.submitted_at >= week_start, Project.reviewed_at >= week_start))
+    )).all()
+    weekly_projects = {
+        "submitted": sum(1 for sub, _, _ in week_projects if sub and _aware(sub) >= week_start),
+        "approved": sum(1 for _, rev, st in week_projects if rev and _aware(rev) >= week_start and st == "Approved"),
+        "rejected": sum(1 for _, rev, st in week_projects if rev and _aware(rev) >= week_start and st == "Rejected"),
+    }
+    work_times = (await db.execute(
+        select(ExerciseSubmission.submitted_at).where(
+            ExerciseSubmission.student_id == student_id, ExerciseSubmission.submitted_at >= week_start)
+    )).scalars().all()
+    work_times += (await db.execute(
+        select(LessonCompletion.completed_at).where(
+            LessonCompletion.student_id == student_id, LessonCompletion.completed_at >= week_start)
+    )).scalars().all()
+    work_times += [sub for sub, _, _ in week_projects if sub and _aware(sub) >= week_start]
+    weekly_active_days = len({_aware(ts).astimezone(_TASHKENT).date() for ts in work_times if ts})
+
+    # When the student was last on the platform: last_seen_at is only tracked since 2026-12, so fall back to
+    # the latest piece of work.
+    last_work = [
+        (await db.execute(select(func.max(ExerciseSubmission.submitted_at))
+                          .where(ExerciseSubmission.student_id == student_id))).scalar(),
+        (await db.execute(select(func.max(LessonCompletion.completed_at))
+                          .where(LessonCompletion.student_id == student_id))).scalar(),
+        (await db.execute(select(func.max(Project.submitted_at))
+                          .where(Project.student_id == student_id))).scalar(),
+        student.last_seen_at,
+    ]
+    traces = [_aware(ts) for ts in last_work if ts]
+    last_active_at = max(traces).isoformat() if traces else None
 
     courses_data = []
     for c in courses:
@@ -247,5 +302,10 @@ async def get_student_stats(
         "weekly_exercises": weekly_exercises,
         "daily_exercises": daily_exercises,
         "daily_projects": daily_projects,
+        "daily_points": ranking.daily_points if ranking else 0,
+        "last_active_at": last_active_at,
+        "weekly_active_days": weekly_active_days,
+        "weekly_projects": weekly_projects,
+        "last_week_points": ranking.last_week_points if ranking else None,
         "courses": courses_data,
     }
