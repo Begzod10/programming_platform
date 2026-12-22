@@ -374,7 +374,12 @@ class RankingService:
         result = await self.db.execute(select(Ranking))
         rankings = result.scalars().all()
         for r in rankings:
+            # The daily and weekly resets both fire at Monday 00:00; fold Sunday's daily points into the week
+            # that ended here, so the order of the two jobs no longer leaks them into the new week.
+            r.monthly_points += r.daily_points
+            r.last_week_points = r.weekly_points + r.daily_points
             r.weekly_points = 0
+            r.daily_points = 0
             r.last_weekly_reset = utcnow()
         await self.db.commit()
         await self.calculate_and_update_rankings()
